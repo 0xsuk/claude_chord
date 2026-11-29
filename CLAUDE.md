@@ -135,7 +135,7 @@ test/                  テスト
 - `play` は `chord=Am7`、`chords=Dm7,G7:4,CM7`（括弧の中のカンマは区切らない）、`notes=C4,D4,C4+E4+G4:2`（`+` で和音）のどれか1つ。`bpm` `beats` `loop=1` `voicing` `arp=1` `inv` `dur` `quiz=1` も付けられる。`#` を含むので `curl -sG ... --data-urlencode` で送る
 - トークンは `~/.config/claude-chord/remote-token`（chmod 600、初回に自動生成）。リポジトリに入れない。ログ（`.run/remote.jsonl`）ではトークンを伏せている
 - 1分に60回まで
-- ChatGPT Work に貼るプロンプトは `docs/chatgpt-work-prompt.md`（`{{BASE}}` の所に URL が入る）。`scripts/remote.sh prompt` で埋めて出す。操作や決まりを変えたら、このプロンプトも直す
+- ChatGPT Work に貼るプロンプトは README の `<!-- prompt:start -->` 〜 `<!-- prompt:end -->` の中（`BASE=` の行に URL が入る）。`scripts/remote.sh prompt` で埋めて出す。操作や決まりを変えたら、このプロンプトも直す
 - ChatGPT のコンテナは外向きの通信を全部 OpenAI のプロキシ（envoy）に通す。`trycloudflare.com` はそこで「Your request was blocked.」（403）にされる（robots.txt だけ通る）。ngrok、Dev Tunnels、zrok のドメインは通った（2026-11 時点）
 - Cloudflare の quick tunnel は robots.txt に Claude-User / ChatGPT-User を Disallow する行を足すので、Claude の URL を開く機能も止まる
 

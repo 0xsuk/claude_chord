@@ -5,7 +5,7 @@
 #   scripts/remote.sh url     叩く URL を出す
 #   scripts/remote.sh stop    入口とトンネルを止める（Webアプリは止めない）
 #   scripts/remote.sh log     届いたリクエストの記録を出す
-#   scripts/remote.sh prompt  ChatGPT Work に貼るプロンプトを、URL を埋めて出す（docs/chatgpt-work-prompt.md）
+#   scripts/remote.sh prompt  ChatGPT Work に貼るプロンプトを、URL を埋めて出す（README の中のもの）
 #
 # トンネルは ngrok（無料アカウントの固定ドメイン。authtoken は ~/.config/ngrok/ngrok.yml）。
 # Cloudflare の quick tunnel（trycloudflare.com）は ChatGPT のコンテナのプロキシに止められる。
@@ -51,7 +51,9 @@ cmd_prompt() {
   local u
   u="$(tunnel_url)"
   [ -n "$u" ] || { echo "トンネルが動いていない。先に scripts/remote.sh start" >&2; exit 1; }
-  sed "s|{{BASE}}|$u/p/$(cat "$TOKEN_FILE")|" "$ROOT/docs/chatgpt-work-prompt.md"
+  # README の prompt:start〜end の間（``` の中）を取り出して、BASE= の行に URL を入れる
+  sed -n '/<!-- prompt:start -->/,/<!-- prompt:end -->/p' "$ROOT/README.md" | sed '1,2d;$d' | sed '$d' |
+    sed "s|^BASE=.*|BASE=$u/p/$(cat "$TOKEN_FILE")|"
 }
 
 cmd_stop() {
