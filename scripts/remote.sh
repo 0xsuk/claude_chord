@@ -5,6 +5,7 @@
 #   scripts/remote.sh url     叩く URL を出す
 #   scripts/remote.sh stop    入口とトンネルを止める（Webアプリは止めない）
 #   scripts/remote.sh log     届いたリクエストの記録を出す
+#   scripts/remote.sh prompt  Codex（ChatGPT の Work）に貼るプロンプトを、URL を埋めて出す（docs/codex-prompt.md）
 #
 # トンネルは ngrok（無料アカウントの固定ドメイン。authtoken は ~/.config/ngrok/ngrok.yml）。
 # Cloudflare の quick tunnel（trycloudflare.com）は Codex のプロキシに止められる。
@@ -46,6 +47,13 @@ cmd_url() {
   echo "例: curl -sG \"\$REMOTE_PLAY_URL/play\" --data-urlencode \"chords=Dm7,G7,CM7\""
 }
 
+cmd_prompt() {
+  local u
+  u="$(tunnel_url)"
+  [ -n "$u" ] || { echo "トンネルが動いていない。先に scripts/remote.sh start" >&2; exit 1; }
+  sed "s|{{BASE}}|$u/p/$(cat "$TOKEN_FILE")|" "$ROOT/docs/codex-prompt.md"
+}
+
 cmd_stop() {
   for f in remote ngrok; do
     if alive "$RUN/$f.pid"; then kill "$(cat "$RUN/$f.pid")" && echo "止めた: $f"; fi
@@ -57,6 +65,7 @@ case "${1:-}" in
   start) cmd_start ;;
   url) cmd_url ;;
   stop) cmd_stop ;;
+  prompt) cmd_prompt ;;
   log) tail -n "${2:-20}" "$RUN/remote.jsonl" ;;
-  *) sed -n '2,10p' "$0"; exit 1 ;;
+  *) sed -n '2,11p' "$0"; exit 1 ;;
 esac

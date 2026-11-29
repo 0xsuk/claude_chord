@@ -87,7 +87,7 @@ Codex（クラウド）→ curl → ngrok → src/remote/gateway.ts（127.0.0.1:
 1. ngrok に登録して `ngrok config add-authtoken <トークン>` を済ませる（無料アカウントでいい。固定のドメインが1つもらえる）
 2. `scripts/remote.sh start` を実行する。サーバー、入口、ngrok が起動して、叩く URL（`REMOTE_PLAY_URL=...`）が出る
 3. Codex の環境で、インターネットアクセスをオンにする
-4. Codex に、URL と使い方を教える（下の例）
+4. `scripts/remote.sh prompt` の出力を Codex に貼る（下を参照）
 
 外から叩けるのは、演奏まわりの決まった操作だけ。WebUI やサーバーそのものは外に出さない。
 
@@ -96,23 +96,10 @@ Codex（クラウド）→ curl → ngrok → src/remote/gateway.ts（127.0.0.1:
 
 URL にはトークンが入る。トークンは `~/.config/claude-chord/remote-token` に置いてあって、リポジトリには入らない。人に見せたり、メッセージアプリに貼ったりしない（リンクのプレビューを作るクローラーが開いて、音が鳴る）。
 
-Codex に最初に渡す説明の例：
+Codex に最初に貼るプロンプトは `docs/codex-prompt.md`。`scripts/remote.sh prompt` を実行すると、URL を埋めたものが出るので、それをそのまま ChatGPT の Work（Codex）に貼る。
 
-````
-私の PC にあるピアノの Web アプリを、curl で操作してもらう。叩くと PC のブラウザで音が鳴る。
-BASE=<scripts/remote.sh start が出した URL>
-
-- コード: curl -sG "$BASE/play" --data-urlencode "chord=Am7"
-- 進行: curl -sG "$BASE/play" --data-urlencode "chords=Dm7,G7,CM7:4" --data-urlencode "bpm=90"（:数字は拍数、書かなければ2拍）
-- 単音を順に: curl -sG "$BASE/play" --data-urlencode "notes=C4,D4,E4,C4+E4+G4:2"（+ で和音）
-- 止める: curl -s "$BASE/stop"　状態: curl -s "$BASE/status"
-- 進行の操作: /pause /resume /jump?n=3 /bpm?v=120 /len?n=3&beats=1/2
-- クイズ: コード名を base64 で隠して chord=$(echo ... | base64 -d) と quiz=1 を付ける。答えるまでコード名を言わない。正解なら /reveal
-
-1回の演奏は curl 1回でまとめて送る。日本語の音名は英語に直す（ド=C …）。
-「エラー:」が返ったら推測で別のコードを鳴らさない。著作権のある曲のメロディは弾かない。
-URL をファイルやコミットに書かない。
-````
+- 操作の一覧、書き方、クイズの進め方（コード名を base64 で隠す、答えには正解か不正解かだけ返す）などが入っている
+- 出力には URL とトークンが入る。人に見せない
 
 試してわかったこと（2026-11 時点）：
 
