@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# クラウドの Codex などから curl で演奏できるようにする: 演奏の入口（src/remote/gateway.ts）と ngrok のトンネルを起動する。
+# ChatGPT Work（ライブ音声対話）から curl で演奏できるようにする: 演奏の入口（src/remote/gateway.ts）と ngrok のトンネルを起動する。
 #
 #   scripts/remote.sh start   Webアプリ・入口・トンネルを裏で起動して、叩く URL を出す（動いていれば使い回す）
 #   scripts/remote.sh url     叩く URL を出す
 #   scripts/remote.sh stop    入口とトンネルを止める（Webアプリは止めない）
 #   scripts/remote.sh log     届いたリクエストの記録を出す
-#   scripts/remote.sh prompt  Codex（ChatGPT の Work）に貼るプロンプトを、URL を埋めて出す（docs/codex-prompt.md）
+#   scripts/remote.sh prompt  ChatGPT Work に貼るプロンプトを、URL を埋めて出す（docs/chatgpt-work-prompt.md）
 #
 # トンネルは ngrok（無料アカウントの固定ドメイン。authtoken は ~/.config/ngrok/ngrok.yml）。
-# Cloudflare の quick tunnel（trycloudflare.com）は Codex のプロキシに止められる。
+# Cloudflare の quick tunnel（trycloudflare.com）は ChatGPT のコンテナのプロキシに止められる。
 # トークンは ~/.config/claude-chord/remote-token（初回に自動で作る、chmod 600）。
 set -euo pipefail
 
@@ -51,7 +51,7 @@ cmd_prompt() {
   local u
   u="$(tunnel_url)"
   [ -n "$u" ] || { echo "トンネルが動いていない。先に scripts/remote.sh start" >&2; exit 1; }
-  sed "s|{{BASE}}|$u/p/$(cat "$TOKEN_FILE")|" "$ROOT/docs/codex-prompt.md"
+  sed "s|{{BASE}}|$u/p/$(cat "$TOKEN_FILE")|" "$ROOT/docs/chatgpt-work-prompt.md"
 }
 
 cmd_stop() {

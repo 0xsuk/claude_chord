@@ -2,7 +2,7 @@
 
 Claude にピアノのコードを教わるときに、音と鍵盤を出すための Web 画面。
 
-Claude Code に「Cmaj7 弾いて」と頼むと、ブラウザの鍵盤に色がついて音が鳴る。MIDI キーボードをつなぐと、自分が押さえているコードの候補も出る。
+Claude Code に「Cmaj7 弾いて」と頼むと、ブラウザの鍵盤に色がついて音が鳴る。スマホの ChatGPT（Work のライブ音声対話）に話しかけるだけでも鳴らせる。MIDI キーボードをつなぐと、自分が押さえているコードの候補も出る。
 
 ![コードを1つ鳴らしたところ](docs/chord.png)
 
@@ -74,37 +74,81 @@ npm run samples   # ピアノ音源を public/samples/ に落とす（なくて�
 - BPM スライダー（進行のときだけ出る）
 - 画面の鍵盤をクリックしても、MIDI と同じようにコードを推定する
 
-## スマホの Codex から鳴らす
+## スマホに話しかけて鳴らす（ChatGPT Work のライブ音声対話）
 
-スマホの ChatGPT アプリの Codex タブ（クラウドの Codex）から、この PC の画面を鳴らせる。Codex がコンテナから curl で URL を叩くと、ngrok 経由でこの PC に届く。
+スマホの ChatGPT で Work を開いてライブ音声対話にし、「Dm7 G7 CM7 をループで弾いて」と話しかけるだけで、PC の画面でコードが鳴る。ピアノの前に座ったまま、手を止めずに頼める。
+
+ChatGPT Work は自分のコンテナで curl を実行できる。それで PC の URL を叩くと、ngrok 経由でこの PC に届く。
 
 ```
-Codex（クラウド）→ curl → ngrok → src/remote/gateway.ts（127.0.0.1:5190）→ 既存サーバー → ブラウザ
+スマホに話す → ChatGPT Work → コンテナの curl → ngrok → src/remote/gateway.ts（127.0.0.1:5190）→ 既存サーバー → ブラウザで鳴る
 ```
 
-準備：
+### 1. ngrok を入れる（最初の1回だけ）
 
-1. ngrok に登録して `ngrok config add-authtoken <トークン>` を済ませる（無料アカウントでいい。固定のドメインが1つもらえる）
-2. `scripts/remote.sh start` を実行する。サーバー、入口、ngrok が起動して、叩く URL（`REMOTE_PLAY_URL=...`）が出る
-3. Codex の環境で、インターネットアクセスをオンにする
-4. `scripts/remote.sh prompt` の出力を Codex に貼る（下を参照）
+1. https://ngrok.com に無料登録する。無料アカウントでも固定のドメインが1つもらえるので、起動し直しても URL が変わらない
+2. https://ngrok.com/download から ngrok を入れる
+3. ダッシュボードの「Your Authtoken」をコピーして登録する
 
-外から叩けるのは、演奏まわりの決まった操作だけ。WebUI やサーバーそのものは外に出さない。
+```
+ngrok config add-authtoken <authtoken>
+```
+
+authtoken は `~/.config/ngrok/ngrok.yml` に入る。リポジトリには入れない。
+
+### 2. PC 側を起動する
+
+```
+./chord open              # 画面を開く（音が出る専用ウィンドウ）
+scripts/remote.sh start   # 演奏の入口と ngrok を起動して、叩く URL を出す
+```
+
+- `REMOTE_PLAY_URL=https://xxxx.ngrok-free.dev/p/<トークン>` のように出る
+- トークンは初回に自動で作って `~/.config/claude-chord/remote-token`（chmod 600）に置く
+- 止めるときは `scripts/remote.sh stop`。届いたリクエストは `scripts/remote.sh log` で見られる
+- PC がスリープすると届かない
+
+### 3. ChatGPT Work にプロンプトを貼る
+
+```
+scripts/remote.sh prompt
+```
+
+URL を埋めたプロンプトが出るので、ChatGPT Work の会話に最初に貼る（テンプレートは `docs/chatgpt-work-prompt.md`）。中身はこういうもの。
+
+- 仕組みと URL
+- 操作の一覧と書き方（日本語の音名を英語に直す、など）
+- 弾くときの決まり（1回の演奏は curl 1回にまとめる、エラーのときに推測で別のコードを鳴らさない、著作権のある曲のメロディは弾かない）
+- クイズの進め方（コード名を base64 で隠して出す、答えには正解か不正解かだけ返す）
+- 音声で話すときの返事の仕方（短く、URL やコマンドを読み上げない）
+
+貼ったら、そのままライブ音声対話に切り替えて話しかける。
+
+- 「Cmaj7 弾いて」
+- 「ツーファイブワンを Cで、ループで」
+- 「テンポ上げて」「止めて」
+- 「クイズ出して」→「Eセブン？」→「不正解。」
+
+### 外から叩ける操作
+
+外に出すのは、演奏まわりの決まった操作だけ。WebUI やサーバーそのものは出さない。1分に60回まで。
 
 - `play`（`chord=` `chords=` `notes=` のどれか1つ。`bpm` `loop=1` `voicing` `arp=1` `inv` `dur` `beats` `quiz=1`）
 - `quiz` `reveal` `check` `stop` `pause` `resume` `toggle` `jump?n=` `bpm?v=` `len?n=&beats=` `status`
 
-URL にはトークンが入る。トークンは `~/.config/claude-chord/remote-token` に置いてあって、リポジトリには入らない。人に見せたり、メッセージアプリに貼ったりしない（リンクのプレビューを作るクローラーが開いて、音が鳴る）。
+```
+curl -sG "$REMOTE_PLAY_URL/play" --data-urlencode "chords=Dm7,G7,CM7" --data-urlencode "loop=1"
+```
 
-Codex に最初に貼るプロンプトは `docs/codex-prompt.md`。`scripts/remote.sh prompt` を実行すると、URL を埋めたものが出るので、それをそのまま ChatGPT の Work（Codex）に貼る。
+### 気をつけること
 
-- 操作の一覧、書き方、クイズの進め方（コード名を base64 で隠す、答えには正解か不正解かだけ返す）などが入っている
-- 出力には URL とトークンが入る。人に見せない
+- URL にはトークンが入る。人に見せたり、メッセージアプリに貼ったりしない。リンクのプレビューを作るクローラーが開いて、音が鳴る（Messenger 系で実際に鳴った）
+- 漏れたら `~/.config/claude-chord/remote-token` を消して `scripts/remote.sh stop && scripts/remote.sh start` で作り直す
 
-試してわかったこと（2026-11 時点）：
+### 試してわかったこと（2026-11 時点）
 
-- Codex のコンテナは、外への通信を全部 OpenAI のプロキシに通している。Cloudflare の quick tunnel（`trycloudflare.com`）はそこで止められる。ngrok は通る
-- ChatGPT 本体（Live 音声を含む）や Claude アプリの「URL を開く」機能からは、この方法では鳴らせなかった
+- ChatGPT のコンテナは、外への通信を全部 OpenAI のプロキシに通している。Cloudflare の quick tunnel（`trycloudflare.com`）はそこで「Your request was blocked.」にされる。ngrok、Dev Tunnels、zrok のドメインは通る
+- ChatGPT の普通のチャットの「URL を開く」機能や、Claude アプリの「URL を開く」機能では鳴らせなかった（前者は安全チェック、後者は Cloudflare が足す robots.txt で止まる）
 
 ## ChatGPT のカスタム MCP から鳴らす（未確認）
 
@@ -117,9 +161,10 @@ chord                  CLI（Claude が叩く）
 src/core/              コード名のパーサ、ボイシング、MIDI からのコード推定
 src/server/server.ts   ローカルサーバー（127.0.0.1:5175、SSE でブラウザに送る）
 src/web/main.ts        ブラウザ側（鍵盤、Tone.js で再生、Web MIDI）
-src/remote/gateway.ts  Codex から叩く入口（127.0.0.1:5190）
+src/remote/gateway.ts  ChatGPT Work から curl で叩く入口（127.0.0.1:5190）
 src/mcp/server.ts      MCP サーバー（127.0.0.1:5180）
 scripts/               MIDI の接続チェック、ngrok と tunnel-client の起動
+docs/                  スクショ、ChatGPT Work に貼るプロンプト
 test/                  テスト（npm test）
 ```
 

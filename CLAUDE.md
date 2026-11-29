@@ -7,7 +7,7 @@ Claudeがピアノのコードを教えるときの出力先にするwebイン�
 - 「〇〇コード弾いて」と言われたら、web上の鍵盤に色をつけて、同時に音を出す
 - 複数のコード（進行）を弾くときは、全部のコードを四角で並べて表示し、今弾いているコードを青で塗る。各コードの長さは拍数で持ち（1/4拍刻み）、四角の横幅は拍数に比例する
 - MIDIキーボードの入力を検知したら、いま押さえているコードの候補を確率つきで表示する
-- スマホの Codex（クラウド）から curl で演奏を指示できるようにする（ngrok 経由）。ChatGPT 用の MCP サーバーもあるが、権限の都合で未使用
+- スマホの ChatGPT Work（ライブ音声対話）から、話しかけるだけで演奏できるようにする。ChatGPT のコンテナの curl で ngrok 経由の URL を叩く。ChatGPT 用の MCP サーバーもあるが、権限の都合で未使用
 
 これだけ。
 
@@ -100,7 +100,7 @@ public/                index.html, style.css, samples/（ピアノ音源）
 src/mcp/server.ts      ChatGPT 用の MCP サーバー（127.0.0.1:5180/mcp、既存サーバーの REST API を呼ぶだけ）
 scripts/midi-check.sh  MIDIキーボードの接続チェック
 scripts/tunnel.sh      MCP サーバーと tunnel-client の起動（install / setup / run / mcp）
-src/remote/gateway.ts  クラウドの Codex から curl で叩く演奏の入口（127.0.0.1:5190、トンネル経由）
+src/remote/gateway.ts  ChatGPT Work から curl で叩く演奏の入口（127.0.0.1:5190、トンネル経由）
 scripts/remote.sh      入口と ngrok の起動（start / url / stop / log）
 test/                  テスト
 ```
@@ -125,9 +125,9 @@ test/                  テスト
 - MCP サーバーのコードを変えたら、`.run/mcp.pid` のプロセスを止めて `scripts/tunnel.sh run` し直す。ChatGPT 側はツール一覧が承認時点で固定されるので、ツールを変えたらプラグインの更新（再スキャン）が要る
 - 未確認のこと: ChatGPT のプラン・ワークスペースでカスタム MCP が使えるか、Live 音声モードからカスタム MCP のツールを呼べるか。決めつけず、ユーザーに実機で試してもらう
 
-## クラウドの Codex からの操作（curl + ngrok）
+## ChatGPT Work（ライブ音声対話）からの操作（curl + ngrok）
 
-経路: Codex（クラウド）→ curl → `https://<ngrok の固定ドメイン>/p/<token>/...` → `src/remote/gateway.ts`（127.0.0.1:5190）→ 既存サーバー → SSE → ブラウザ
+経路: スマホに話す → ChatGPT Work → コンテナの curl → `https://<ngrok の固定ドメイン>/p/<token>/...` → `src/remote/gateway.ts`（127.0.0.1:5190）→ 既存サーバー → SSE → ブラウザ
 
 - 起動は `scripts/remote.sh start`。叩く URL（`REMOTE_PLAY_URL`）を出す。ngrok は無料アカウントの固定ドメインなので、起動し直しても URL は変わらない
 - 外に出すのは `play` `quiz` `reveal` `check` `stop` `pause` `resume` `toggle` `jump` `bpm` `len` `status` だけ（CLI と同じ操作）。WebUI や `/api/*` はトンネルに出さない
@@ -135,8 +135,8 @@ test/                  テスト
 - `play` は `chord=Am7`、`chords=Dm7,G7:4,CM7`（括弧の中のカンマは区切らない）、`notes=C4,D4,C4+E4+G4:2`（`+` で和音）のどれか1つ。`bpm` `beats` `loop=1` `voicing` `arp=1` `inv` `dur` `quiz=1` も付けられる。`#` を含むので `curl -sG ... --data-urlencode` で送る
 - トークンは `~/.config/claude-chord/remote-token`（chmod 600、初回に自動生成）。リポジトリに入れない。ログ（`.run/remote.jsonl`）ではトークンを伏せている
 - 1分に60回まで
-- Codex に貼るプロンプトは `docs/codex-prompt.md`（`{{BASE}}` の所に URL が入る）。`scripts/remote.sh prompt` で埋めて出す。操作や決まりを変えたら、このプロンプトも直す
-- Codex のコンテナは外向きの通信を全部 OpenAI のプロキシ（envoy）に通す。`trycloudflare.com` はそこで「Your request was blocked.」（403）にされる（robots.txt だけ通る）。ngrok、Dev Tunnels、zrok のドメインは通った（2026-11 時点）
+- ChatGPT Work に貼るプロンプトは `docs/chatgpt-work-prompt.md`（`{{BASE}}` の所に URL が入る）。`scripts/remote.sh prompt` で埋めて出す。操作や決まりを変えたら、このプロンプトも直す
+- ChatGPT のコンテナは外向きの通信を全部 OpenAI のプロキシ（envoy）に通す。`trycloudflare.com` はそこで「Your request was blocked.」（403）にされる（robots.txt だけ通る）。ngrok、Dev Tunnels、zrok のドメインは通った（2026-11 時点）
 - Cloudflare の quick tunnel は robots.txt に Claude-User / ChatGPT-User を Disallow する行を足すので、Claude の URL を開く機能も止まる
 
 ## コード名の表記（画面全体で統一）

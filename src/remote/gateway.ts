@@ -1,8 +1,8 @@
-// クラウドの Codex などから curl で演奏を指示するための入口。
+// ChatGPT Work（ライブ音声対話）などから curl で演奏を指示するための入口。
 // 127.0.0.1 で待ち受け、cloudflared のトンネル経由でだけ外から届く。
 // 外に出すのは「鳴らす・止める・状態を見る」だけ。WebUI や既存サーバーの API はそのまま出さない。
 //
-// 経路: Codex（クラウド）→ curl → https://<トンネル>/p/<token>/... → この入口 → 既存サーバー（127.0.0.1:5175）→ SSE → ブラウザ
+// 経路: ChatGPT Work → コンテナの curl → https://<トンネル>/p/<token>/... → この入口 → 既存サーバー（127.0.0.1:5175）→ SSE → ブラウザ
 //
 //   GET /p/<token>/play?chord=Am7                       コード1つ（voicing= arp=1 も可）
 //   GET /p/<token>/play?chords=Dm7,G7:4,CM7&bpm=90&loop=1  進行（:拍数。括弧の中のカンマは区切りにしない）
@@ -255,7 +255,7 @@ createServer(async (req, res) => {
   };
 
   if (url.pathname === "/healthz") return send({ code: 200, text: "ok" });
-  // Codex（OpenAI のプロキシ）や Claude の「URL を開く」は robots.txt を守る。Cloudflare の quick tunnel は
+  // ChatGPT（OpenAI のプロキシ）や Claude の「URL を開く」は robots.txt を守る。Cloudflare の quick tunnel は
   // ChatGPT-User / Claude-User を Disallow する行を前に足してくるので、同じ名前で Allow を書いて上書きを狙う。
   // 中身はトークンで守っているので、robots.txt で隠す必要はない
   if (url.pathname === "/robots.txt")
