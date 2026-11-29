@@ -4,6 +4,8 @@
 
 スマホの ChatGPT（Work のライブ音声対話）に「Dm7 G7 CM7 をループで弾いて」と話すと、PC の画面の鍵盤に色がついて音が鳴る。ピアノの前に座ったまま、手を止めずに頼める。Claude Code に頼んでも同じように鳴る。
 
+スマホから鳴らすには、先に PC を外から呼べるようにつないでおく必要がある（ngrok を使う。やり方は Claude Code に聞けばいい）。
+
 ![コードを1つ鳴らしたところ](docs/chord.png)
 
 ![進行と MIDI 入力](docs/progression.png)
