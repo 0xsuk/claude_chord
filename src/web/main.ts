@@ -34,6 +34,8 @@ function buildKeyboard() {
       if (mod(m, 12) === 0) {
         el.classList.add("is-c");
         el.dataset.c = `${sol}\nC${Math.floor(m / 12) - 1}`;
+        el.dataset.cFull = el.dataset.c;
+        el.dataset.cSol = sol;
       } else {
         el.dataset.c = sol;
       }
@@ -49,6 +51,7 @@ function buildKeyboard() {
 }
 
 let claudeNotes = new Map<number, { name: string; label: string }>();
+let quizMode = false; // クイズ中は鍵盤の英語音名（ABC）と度数を出さない。ドレミは出す
 let midiHeld = new Set<number>();
 
 function paintKeys() {
@@ -57,11 +60,18 @@ function paintKeys() {
     el.classList.toggle("claude", !!c);
     el.classList.toggle("midi", midiHeld.has(m));
     const lbl = el.querySelector(".lbl") as HTMLSpanElement;
+    // C の鍵盤のオクターブ表記（C4 など）もクイズ中は隠す
+    if (el.dataset.cFull) el.dataset.c = quizMode ? el.dataset.cSol : el.dataset.cFull;
     if (c) {
       const n = c.name.replace(/-?\d+$/, "");
       // 白鍵は下にドレミが常に出ているので、黒鍵だけドレミも書く
-      const sol = el.classList.contains("black") ? `<br>${solfegeOf(n)}` : "";
-      lbl.innerHTML = `${esc(pretty(n))}${sol}${c.label ? `<br>${esc(pretty(c.label))}` : ""}`;
+      const black = el.classList.contains("black");
+      if (quizMode) {
+        lbl.innerHTML = black ? solfegeOf(n) : "";
+      } else {
+        const sol = black ? `<br>${solfegeOf(n)}` : "";
+        lbl.innerHTML = `${esc(pretty(n))}${sol}${c.label ? `<br>${esc(pretty(c.label))}` : ""}`;
+      }
     } else {
       lbl.innerHTML = "";
     }
@@ -144,6 +154,10 @@ let current: PlayPayload | null = null;
 
 function renderClaude() {
   const has = !!current;
+  const quiz = !!current?.quiz;
+  quizMode = quiz;
+  $("reveal-btn").hidden = !quiz;
+  $("claude-body").classList.toggle("quiz", quiz);
   $("claude-empty").hidden = has;
   $("claude-body").hidden = !has;
   claudeNotes = new Map();
@@ -166,14 +180,17 @@ function renderClaude() {
       ctlEl.hidden = true;
       replayBtn.hidden = false;
       titleEl.hidden = false;
-      titleEl.textContent = pretty(current.title);
+      titleEl.textContent = quiz ? "?" : pretty(current.title);
     }
-    $("claude-tones").innerHTML = current.source === "chord"
+    // クイズ中はコード名がわかるもの（構成音の度数、注意書き、鍵盤の度数）を出さない。鳴らした音と鍵盤の色は出す
+    $("claude-tones").innerHTML = current.source === "chord" && !quiz
       ? current.tones.map((t) => `<li><span class="n">${esc(pretty(t.name))}</span><span class="s">${solfegeOf(t.name)}</span><span class="d">${esc(pretty(t.label))}</span></li>`).join("")
       : "";
-    $("claude-voiced").textContent = current.notes.map((n) => `${pretty(n.name)}(${solfegeOf(n.name)})`).join("  ");
-    $("claude-warn").innerHTML = current.warnings.map((w) => `<li>${esc(w)}</li>`).join("");
-    for (const n of current.notes) claudeNotes.set(n.midi, { name: n.name, label: n.label === "bass" ? "" : n.label });
+    $("claude-voiced").textContent = current.notes
+      .map((n) => (quiz ? solfegeOf(n.name) : `${pretty(n.name)}(${solfegeOf(n.name)})`))
+      .join("  ");
+    $("claude-warn").innerHTML = quiz ? "" : current.warnings.map((w) => `<li>${esc(w)}</li>`).join("");
+    for (const n of current.notes) claudeNotes.set(n.midi, { name: n.name, label: n.label === "bass" || quiz ? "" : n.label });
   }
   paintKeys();
 }
@@ -197,7 +214,7 @@ function renderProgCtl() {
   const range = $<HTMLInputElement>("bpm-range");
   if (!bpmDragging) range.value = String(bpm);
   $("bpm-val").textContent = bpmDragging ? range.value : String(bpm);
-  const lengths = current.lengths ?? current.sequence.map(() => 4);
+  const lengths = current.lengths ?? current.sequence.map(() => 2);
   const total = lengths.reduce((a, b) => a + b, 0);
   $("prog-info").textContent =
     `${current.sequence.length}コード・全部で${fmtBeats(total)}拍・${current.loop ? "ループ" : "1回"}・${playing ? "再生中" : "停止中"}・右端をドラッグで長さを変える`;
@@ -224,15 +241,16 @@ function renderProgBoxes() {
   if (!current?.sequence) return;
   const progEl = $("claude-prog");
   const seq = current.sequence;
-  const lengths = current.lengths ?? seq.map(() => 4);
-  const key = `${current.progId}|${seq.join(",")}|${lengths.join(",")}`;
+  const lengths = current.lengths ?? seq.map(() => 2);
+  const quiz = !!current.quiz;
+  const key = `${current.progId}|${seq.join(",")}|${lengths.join(",")}|${quiz}`;
   if (key !== renderedProgKey && !lengthDrag) {
     const px = beatPx();
     progEl.innerHTML = seq
       .map(
         (n, i) =>
-          `<li data-i="${i}" style="width:${lengths[i] * px}px" title="${esc(pretty(n))}（${fmtBeats(lengths[i])}拍）クリックでこのコードへ">` +
-          `<span class="cn">${esc(pretty(n))}</span><span class="len">${fmtBeats(lengths[i])}拍</span>` +
+          `<li data-i="${i}" style="width:${lengths[i] * px}px" title="${quiz ? "?" : esc(pretty(n))}（${fmtBeats(lengths[i])}拍）クリックでこのコードへ">` +
+          `<span class="cn">${quiz ? "?" : esc(pretty(n))}</span><span class="len">${fmtBeats(lengths[i])}拍</span>` +
           `<span class="grip" title="ドラッグで長さを変える"></span></li>`,
       )
       .join("");
@@ -578,6 +596,9 @@ function init() {
     if (current) playChord(current);
   });
   $("reset-btn").addEventListener("click", resetClaude);
+  $("reveal-btn").addEventListener("click", () => {
+    void fetch("/api/reveal", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => {});
+  });
   window.addEventListener("keydown", async (e) => {
     if (e.code === "Escape" && current) {
       resetClaude();

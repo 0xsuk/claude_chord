@@ -315,3 +315,4 @@ kbd { font-family: var(--mono); font-size: 12px; margin-left: 6px; }
   .key.c-label:not(.is-c)::after { display: none; }
   .key.is-c::after { content: "ド"; font-size: 8px; }
 }
+#reveal-btn { font-weight: 700; }

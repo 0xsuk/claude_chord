@@ -8,6 +8,9 @@ export interface PlayRequest extends VoiceOptions {
   input: string;
   arp?: boolean;
   duration?: number; // 秒
+  quiz?: boolean; // クイズ：画面にコード名を出さない
+  /** true なら入力をコード名でなく音名リストとして読む（"C4" 1音でもいい。MCP の play_notes 用） */
+  asNotes?: boolean;
 }
 
 export interface PlayPayload {
@@ -29,16 +32,20 @@ export interface PlayPayload {
   playing?: boolean;
   bpm?: number;
   lengths?: number[]; // 進行の各コードの拍数
+  quiz?: boolean; // クイズ中：コード名・構成音・度数を伏せる（鍵盤の色と音名は出す）
 }
 
 export interface ProgressionRequest {
   chords: string[];
   bpm?: number; // 既定 80
-  beats?: number | string; // 拍数を書いていないコードの拍数（既定 4）
+  beats?: number | string; // 拍数を書いていないコードの拍数（既定 2）
   each?: number; // 1コードあたりの秒数（bpm がないときに使う）
   loop?: boolean;
   voicing?: PlayRequest["voicing"];
   arp?: boolean;
+  quiz?: boolean;
+  /** true なら各要素を音名リストとして読む（"C4" や "C4 E4 G4"）。メロディ用 */
+  asNotes?: boolean;
 }
 
 /** 拍数の表記（"3" "0.5" "1/2" "1.75" "3/4"）を読む。1/4拍刻みで 0.25〜16。3連符のような値は null */
@@ -77,7 +84,7 @@ export function resolvePlay(req: PlayRequest): ResolveResult {
   const duration = clamp(req.duration ?? 3, 0.2, 20);
   const arp = !!req.arp;
 
-  if (isNoteList(input)) {
+  if (req.asNotes || isNoteList(input)) {
     const toks = input.normalize("NFKC").replace(/♯/g, "#").replace(/♭/g, "b").trim().split(/[\s,]+/).filter(Boolean);
     const notes: Voiced[] = [];
     let prev = 59; // オクターブ省略時は C4 付近から上に積む
@@ -94,6 +101,15 @@ export function resolvePlay(req: PlayRequest): ResolveResult {
       notes.push({ midi, name: nameWithOctave(p.note, midi), label: "", hand: "R" });
     }
     notes.sort((a, b) => a.midi - b.midi);
+    // 単音やオクターブだけのときはコード推定をしない。入力どおりの綴りで名前を出す（Ab を G# にしない）
+    const pcs = new Set(notes.map((n) => n.midi % 12));
+    if (pcs.size === 1) {
+      const single = notes[0].name.replace(/-?\d+$/, "");
+      return {
+        ok: true,
+        payload: { input, title: single, source: "notes", tones: notes.map((n) => ({ label: "", name: n.name })), notes, arp, duration, warnings: [] },
+      };
+    }
     const guess = detectChords(notes.map((n) => n.midi), 3);
     const warnings = guess.length
       ? [`推定コード: ${guess.map((g) => `${g.name} ${Math.round(g.prob * 100)}%`).join(", ")}`]
@@ -115,7 +131,7 @@ export function resolvePlay(req: PlayRequest): ResolveResult {
 
   const r = parseChord(input);
   if (!r.ok) return r;
-  const v = voiceChord(r.chord, { voicing: req.voicing, inversion: req.inversion });
+  const v = voiceChord(r.chord, { voicing: req.voicing, inversion: req.inversion, prevRight: req.prevRight });
   if (!v.ok) return v;
   const c = r.chord;
   let title = c.name;

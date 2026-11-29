@@ -13,12 +13,13 @@ function fmtBeats(b: number): string {
   return whole === 0 ? frac : frac ? `${whole} ${frac}` : String(whole);
 }
 import { VOICINGS, type VoicingKind } from "../core/voicing.ts";
+import { randomQuizChord } from "../core/quiz.ts";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../../..");
 const PORT = Number(process.env.CLAUDE_CHORD_PORT ?? 5175);
 const BASE = `http://127.0.0.1:${PORT}`;
 const RUN = join(ROOT, ".run");
-const PID_FILE = join(RUN, "server.pid");
+const PID_FILE = join(RUN, PORT === 5175 ? "server.pid" : `server-${PORT}.pid`); // ポートごとに分ける（別ポートで試すと既定のサーバーを止められなくなるため）
 const LOG_FILE = join(RUN, "server.log");
 
 const HELP = `使い方:
@@ -31,9 +32,12 @@ const HELP = `使い方:
   ./chord jump <n>                                 進行の n 番目へ（停止中ならそのコードだけ鳴らす）
   ./chord bpm <n>                                  進行のテンポを変える
   ./chord len <n> <拍数>                           進行の n 番目の長さを変える（1/4拍刻み）
+  ./chord quiz [--level 1|2|3]                     ランダムなコードを答えを伏せて鳴らす（1: 三和音 2: 7th など 3: テンション）
+  ./chord reveal                                   クイズの答えを画面に出し、ここにも出す
   ./chord clear                                    表示を消す（進行も止まる）
   ./chord open                                     ブラウザで開く
   ./chord serve                                    サーバーを前面で起動
+  ./chord start                                    サーバーを裏で起動するだけ
   ./chord stop                                     裏で動いているサーバーを止める
 
 オプション:
@@ -43,9 +47,11 @@ const HELP = `使い方:
   --dur <秒>       鳴らす長さ（既定 3）
   --json           結果を JSON で出す
   --bpm <数>       prog のテンポ（既定 80）
-  --beats <数>     prog で拍数を書いていないコードの拍数（既定 4）
+  --beats <数>     prog で拍数を書いていないコードの拍数（既定 2）
   --each <秒>      prog で1コードあたりの秒数（--bpm の代わりに使える）
   --loop           prog をループする（./chord clear か次の ./chord で止まる）
+  --quiz           クイズ。画面のコード名・構成音・度数を「?」で伏せる（鍵盤の色と音名は出す）。
+                   CLI の出力でも答えを伏せる。答えは ./chord reveal か画面の「答えを見る」
 
 例:
   ./chord "Cmaj7"
@@ -73,6 +79,7 @@ function parseArgs(argv: string[]) {
     else if (a === "--dur" || a === "--duration") req.duration = parseFloat(next());
     else if (a === "--json") flags.json = true;
     else if (a === "--dry") flags.dry = true;
+    else if (a === "--quiz") req.quiz = true;
     else if (a === "-h" || a === "--help") {
       console.log(HELP);
       process.exit(0);
@@ -181,6 +188,12 @@ async function main() {
     return console.log("停止した");
   }
 
+  if (cmd === "start") {
+    // サーバーを裏で起動するだけ（MCP サーバーから使う）
+    const started = await ensureServer();
+    return console.log(started ? `サーバーを起動した（ログ: ${LOG_FILE}）` : "サーバーは起動済み");
+  }
+
   if (cmd === "open") {
     const started = await ensureServer();
     if (started) console.log(`サーバーを起動した（ログ: ${LOG_FILE}）`);
@@ -220,14 +233,38 @@ async function main() {
     for (const l of describeStatus(s)) console.log(l);
     console.log(`MIDI入力（ブラウザから見えるもの）: ${s.midiInputs.length ? s.midiInputs.join(", ") : "なし"}`);
     console.log(`MIDI受信イベント数: ${s.midiEvents}`);
-    console.log(`表示中: ${s.current ? `${s.current.title}  ${s.current.notes.join(" ")}` : "なし"}`);
+    console.log(`表示中: ${s.current ? (s.current.quiz ? "?（クイズ中。答えは伏せている）" : `${s.current.title}  ${s.current.notes.join(" ")}`) : "なし"}`);
     if (s.progression) {
       const pg = s.progression;
       console.log(
-        `進行: ${pg.chords.map((c: string, i: number) => `${i === pg.now ? "[" : ""}${c}(${fmtBeats(pg.lengths[i])}拍)${i === pg.now ? "]" : ""}`).join(" → ")}  ${pg.playing ? "再生中" : "停止中"}  BPM ${Math.round(pg.bpm)}${pg.loop ? "  ループ" : ""}`,
+        `進行: ${pg.chords.map((c: string, i: number) => `${i === pg.now ? "[" : ""}${pg.quiz ? "?" : c}(${fmtBeats(pg.lengths[i])}拍)${i === pg.now ? "]" : ""}`).join(" → ")}  ${pg.playing ? "再生中" : "停止中"}  BPM ${Math.round(pg.bpm)}${pg.loop ? "  ループ" : ""}`,
       );
     }
     return;
+  }
+
+  if (cmd === "quiz") {
+    const li = argv.indexOf("--level");
+    const level = li >= 0 ? parseInt(argv[li + 1] ?? "", 10) : 2;
+    if (![1, 2, 3].includes(level)) fail("--level は 1, 2, 3 のどれか");
+    const req: PlayRequest = { input: randomQuizChord(level), quiz: true };
+    const local = resolvePlay(req);
+    if (!local.ok) fail(local.error);
+    const started = await ensureServer();
+    const r = await api("/api/play", req);
+    if (!r.ok) fail(r.error);
+    console.log(`OK クイズ（レベル${level}、${r.played.notes.length}音、答えを出すまで4拍ごとに鳴らし続ける）。答えは伏せた。出すときは ./chord reveal`);
+    if (started) console.log(`（サーバーを起動した。ログ: ${LOG_FILE}）`);
+    for (const l of describeStatus(r)) console.log(l);
+    return;
+  }
+
+  if (cmd === "reveal") {
+    if (!(await alive())) fail("サーバーが止まっている");
+    const s = await api("/api/reveal", {});
+    if (s.progression) console.log(`答え: ${s.progression.chords.join(" → ")}`);
+    else if (s.current) console.log(`答え: ${s.current.title}  ${s.current.notes.join(" ")}`);
+    return console.log("画面にも出した");
   }
 
   if (cmd === "clear") {
@@ -259,7 +296,7 @@ async function main() {
     if (!r.ok) fail(r.error);
     const pg = r.progression;
     console.log(
-      `OK ${pg.playing ? "再生中" : "停止中"}  BPM ${pg.bpm}  ${pg.chords.map((c: string, i: number) => `${i === pg.now ? "[" : ""}${c}(${fmtBeats(pg.lengths[i])}拍)${i === pg.now ? "]" : ""}`).join(" → ")}`,
+      `OK ${pg.playing ? "再生中" : "停止中"}  BPM ${pg.bpm}  ${pg.chords.map((c: string, i: number) => `${i === pg.now ? "[" : ""}${pg.quiz ? "?" : c}(${fmtBeats(pg.lengths[i])}拍)${i === pg.now ? "]" : ""}`).join(" → ")}`,
     );
     return;
   }
@@ -275,6 +312,7 @@ async function main() {
       else if (x === "--bpm") body.bpm = parseFloat(a[++i]);
       else if (x === "--beats") body.beats = a[++i];
       else if (x === "--loop") body.loop = true;
+      else if (x === "--quiz") body.quiz = true;
       else if (x === "--arp") body.arp = true;
       else if (x === "--voicing" || x === "-v") body.voicing = a[++i] as VoicingKind;
       else if (x === "--json") asJson = true;
@@ -283,18 +321,28 @@ async function main() {
     if (chords.length < 2) fail('進行にはコードを2つ以上渡す（例: ./chord prog "Dm7" "G7" "CM7"）');
     // 手元で先に全部解釈して、エラーを早く返す
     const lines: string[] = [];
+    let prevRight: number[] | undefined;
     for (let i = 0; i < chords.length; i++) {
       const { chord, beats } = splitChordBeats(chords[i]);
       if (beats !== undefined && parseBeats(beats) === null) fail(`${i + 1}個目の "${chords[i]}": 拍数は1/4拍刻みで 0.25〜16（例 :3 :1/2 :0.75）`);
-      const r = resolvePlay({ input: chord, voicing: body.voicing });
+      const r = resolvePlay({ input: chord, voicing: body.voicing, prevRight });
       if (!r.ok) fail(`${i + 1}個目の "${chord}": ${r.error}`);
-      lines.push(describe(r.payload).split("\n").slice(0, 2).join("  |  "));
+      prevRight = r.payload.notes.filter((n) => n.hand === "R").map((n) => n.midi);
+      lines.push(describe(r.payload).split("\n").slice(0, 3).join("  |  "));
     }
     const started = await ensureServer();
     const r = await api("/api/progression", body);
     if (!r.ok) fail(r.error);
     if (asJson) return console.log(JSON.stringify(r, null, 2));
     const pg = r.progression;
+    if (body.quiz) {
+      console.log(
+        `OK クイズ（進行 ${r.started.length}コード、${r.started.map((_: string, i: number) => `?(${fmtBeats(pg.lengths[i])}拍)`).join(" → ")}、BPM ${Math.round(pg.bpm)}、${pg.loop ? "ループ" : "1回"}）。答えは伏せた。出すときは ./chord reveal`,
+      );
+      if (started) console.log(`（サーバーを起動した。ログ: ${LOG_FILE}）`);
+      for (const l of describeStatus(r)) console.log(l);
+      return;
+    }
     console.log(
       `OK 進行 ${r.started.map((n: string, i: number) => `${n}(${fmtBeats(pg.lengths[i])}拍)`).join(" → ")}（BPM ${Math.round(pg.bpm)}、${body.loop ? "ループ" : "1回"}）`,
     );
@@ -322,7 +370,8 @@ async function main() {
   const r = await api("/api/play", req);
   if (!r.ok) fail(r.error);
   if (flags.json) return console.log(JSON.stringify(r, null, 2));
-  console.log(`OK ${describe(r.played)}`);
+  if (req.quiz) console.log(`OK クイズ（${r.played.notes.length}音、答えを出すまで4拍ごとに鳴らし続ける）。答えは伏せた。出すときは ./chord reveal`);
+  else console.log(`OK ${describe(r.played)}`);
   if (started) console.log(`（サーバーを起動した。ログ: ${LOG_FILE}）`);
   for (const l of describeStatus(r)) console.log(l);
 }

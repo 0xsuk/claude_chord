@@ -107,7 +107,7 @@ test("inversions", () => {
     if (!p.ok) throw new Error(p.error);
     return p.payload.notes.map((x) => x.name.replace(/\d/g, "")).join(" ");
   };
-  assert.equal(n(0), "D F A C");
+  assert.equal(n(0), "D D F A C");
   assert.equal(n(1), "F A C D");
   assert.equal(n(2), "A C D F");
   assert.equal(n(3), "C D F A");
@@ -225,4 +225,35 @@ test("beats parsing", () => {
   assert.deepEqual(splitChordBeats("Bbm7 : 1/2"), { chord: "Bbm7", beats: "1/2" });
   assert.deepEqual(splitChordBeats("G7(b9,13)"), { chord: "G7(b9,13)" });
   assert.deepEqual(splitChordBeats("C:x"), { chord: "C", beats: "x" });
+});
+
+test("単音・オクターブは入力どおりの綴りで名前を出す", async () => {
+  const { resolvePlay } = await import("../src/core/request.ts");
+  const a = resolvePlay({ input: "Ab3 Ab4" });
+  assert.ok(a.ok && a.payload.title === "Ab");
+  // 1音だけ（"Ab7"）はコード名として読む（音名 Ab7 と区別できないため）
+  const b = resolvePlay({ input: "Ab7" });
+  assert.ok(b.ok && b.payload.source === "chord");
+  const c = resolvePlay({ input: "A" });
+  assert.ok(c.ok && c.payload.source === "chord");
+});
+
+test("進行のボイスリーディング: 前の右手から一番動かない形を選ぶ", () => {
+  const a = resolvePlay({ input: "A" });
+  assert.ok(a.ok);
+  const prevRight = a.payload.notes.filter((n) => n.hand === "R").map((n) => n.midi);
+  const b = resolvePlay({ input: "Ab", prevRight });
+  assert.ok(b.ok);
+  // A の右手 A3 C#4 E4 → Ab は Ab3 C4 Eb4（オクターブ跳ばない）
+  assert.deepEqual(b.payload.notes.filter((n) => n.hand === "R").map((n) => n.name), ["Ab3", "C4", "Eb4"]);
+  // 転回はしない。C → F でも右手は F から積む
+  const c = resolvePlay({ input: "C" });
+  assert.ok(c.ok);
+  const f = resolvePlay({ input: "F", prevRight: c.payload.notes.filter((n) => n.hand === "R").map((n) => n.midi) });
+  assert.ok(f.ok);
+  assert.equal(f.payload.notes.filter((n) => n.hand === "R")[0].label, "1");
+  // 7th は三和音にそのまま1音足す形（右手にルートを残す）
+  const m7 = resolvePlay({ input: "AbM7", prevRight: b.payload.notes.filter((n) => n.hand === "R").map((n) => n.midi) });
+  assert.ok(m7.ok);
+  assert.deepEqual(m7.payload.notes.filter((n) => n.hand === "R").map((n) => n.name), ["Ab3", "C4", "Eb4", "G4"]);
 });

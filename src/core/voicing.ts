@@ -15,6 +15,8 @@ export interface Voiced {
 export interface VoiceOptions {
   voicing?: VoicingKind;
   inversion?: number; // 0 = 基本形, 1 = 第1転回形 ...
+  /** 進行で前のコードの右手（MIDI番号）。あれば close の右手を、そこから一番動かない形と高さにする */
+  prevRight?: number[];
 }
 
 export type VoiceResult = { ok: true; notes: Voiced[]; warnings: string[] } | { ok: false; error: string };
@@ -50,6 +52,36 @@ function stackCentered(pcs: number[], center: number, floor: number): number[] {
     if (score < bestScore) {
       bestScore = score;
       best = s;
+    }
+  }
+  return best;
+}
+
+/** 2つの和音の間で、各音が一番近い相手まで動く距離の合計（音の数が違っても測れる） */
+function movement(a: number[], b: number[]): number {
+  const near = (x: number, ys: number[]) => Math.min(...ys.map((y) => Math.abs(x - y)));
+  return (a.reduce((s, x) => s + near(x, b), 0) + b.reduce((s, y) => s + near(y, a), 0)) / 2;
+}
+
+/**
+ * ボイスリーディング。右手の積み方（どの音を一番下にするか）と高さを全部試して、
+ * 前のコードの右手から一番動かないものを選ぶ。音域が上下に流れていかないよう、平均が G3〜D5 の外なら罰点
+ */
+function stackNearest(tones: Tone[], prev: number[], floor: number, allowInversion: boolean): { midis: number[]; order: Tone[] } {
+  let best = { midis: [] as number[], order: tones };
+  let bestScore = Infinity;
+  for (let rot = 0; rot < (allowInversion ? tones.length : 1); rot++) {
+    const order = [...tones.slice(rot), ...tones.slice(0, rot)];
+    for (let start = floor; start < floor + 24; start++) {
+      if (mod(start, 12) !== order[0].pc) continue;
+      const s = stack(order.map((t) => t.pc), start);
+      const avg = s.reduce((a, b) => a + b, 0) / s.length;
+      const out = avg < 55 ? 55 - avg : avg > 74 ? avg - 74 : 0;
+      const score = movement(s, prev) + out * 3 + rot * 0.01; // 同点なら基本形寄り
+      if (score < bestScore) {
+        bestScore = score;
+        best = { midis: s, order };
+      }
     }
   }
   return best;
@@ -116,8 +148,16 @@ export function voiceChord(chord: Chord, opts: VoiceOptions = {}): VoiceResult {
   if (rh.length === 0) rh = [...tones];
 
   if (kind === "close") {
-    const midis = stackCentered(rh.map((t) => t.pc), 66, Math.max(floor, 52));
-    midis.forEach((m, i) => out.push(mk(m, rh[i], "R")));
+    // 右手は構成音を全部、ルートから度数順に積む（転回しない）。三和音 + 7度 + テンションが見たままわかる形
+    const all = [...tones];
+    if (opts.prevRight?.length) {
+      // 進行では、前のコードの右手に一番近い高さを選ぶ（積み方は変えない）
+      const { midis, order } = stackNearest(all, opts.prevRight, Math.max(floor, 52), false);
+      midis.forEach((m, i) => out.push(mk(m, order[i], "R")));
+    } else {
+      const midis = stackCentered(all.map((t) => t.pc), 66, Math.max(floor, 52));
+      midis.forEach((m, i) => out.push(mk(m, all[i], "R")));
+    }
   } else if (kind === "drop2" || kind === "drop3") {
     const n = kind === "drop2" ? 2 : 3;
     if (rh.length < n + 1) {

@@ -46,6 +46,7 @@ interface Progression {
   playing: boolean;
   stepStartedAt: number;
   timer: ReturnType<typeof setTimeout> | null;
+  quiz: boolean;
 }
 let prog: Progression | null = null;
 let nextProgId = 1;
@@ -54,7 +55,28 @@ const BPM_MIN = 20;
 const BPM_MAX = 300;
 const secondsAt = (p: Progression, i: number) => (p.lengths[i] * 60) / p.bpm;
 
+// クイズ（1コード）は答えを出すまで4拍ごとに鳴らし続ける
+const QUIZ_BEATS = 4;
+const QUIZ_BPM = 80;
+let quizTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopQuizLoop() {
+  if (quizTimer) clearInterval(quizTimer);
+  quizTimer = null;
+}
+
+function startQuizLoop() {
+  stopQuizLoop();
+  const sec = (QUIZ_BEATS * 60) / QUIZ_BPM;
+  if (current) current = { ...current, duration: sec };
+  quizTimer = setInterval(() => {
+    if (!current?.quiz || current.sequence) return stopQuizLoop();
+    broadcast("chord", { ...current, replay: true });
+  }, sec * 1000);
+}
+
 function stopProgression() {
+  stopQuizLoop();
   if (prog?.timer) clearTimeout(prog.timer);
   prog = null;
 }
@@ -69,22 +91,25 @@ function progressionInfo() {
     each: secondsAt(prog, prog.index),
     loop: prog.loop,
     playing: prog.playing,
+    quiz: prog.quiz,
   };
 }
 
 function startProgression(req: ProgressionRequest): { ok: true; names: string[] } | { ok: false; error: string } {
   const raw = Array.isArray(req.chords) ? req.chords.map(String).filter((c) => c.trim()) : [];
   if (raw.length < 2) return { ok: false, error: "進行にはコードが2つ以上いる" };
-  const defBeats = req.beats === undefined ? 4 : parseBeats(String(req.beats));
+  const defBeats = req.beats === undefined ? 2 : parseBeats(String(req.beats));
   if (defBeats === null) return { ok: false, error: `--beats が読めない: ${req.beats}（1/4拍刻み、0.25〜16）` };
   const items: Omit<PlayPayload, "id">[] = [];
   const lengths: number[] = [];
+  let prevRight: number[] | undefined; // 前のコードの右手。ボイスリーディングに使う
   for (let i = 0; i < raw.length; i++) {
     const { chord, beats } = splitChordBeats(raw[i]);
     const len = beats === undefined ? defBeats : parseBeats(beats);
     if (len === null) return { ok: false, error: `${i + 1}個目の "${raw[i]}": 拍数は1/4拍刻みで 0.25〜16（例 :3 :1/2 :0.75）` };
-    const r = resolvePlay({ input: chord, voicing: req.voicing, arp: req.arp });
+    const r = resolvePlay({ input: chord, voicing: req.voicing, arp: req.arp, prevRight, asNotes: req.asNotes });
     if (!r.ok) return { ok: false, error: `${i + 1}個目の "${chord}": ${r.error}` };
+    prevRight = r.payload.notes.filter((n) => n.hand === "R").map((n) => n.midi);
     items.push(r.payload);
     lengths.push(len);
   }
@@ -101,11 +126,12 @@ function startProgression(req: ProgressionRequest): { ok: true; names: string[] 
     names: items.map((it) => it.title),
     lengths,
     bpm,
-    loop: !!req.loop,
+    loop: !!req.loop || !!req.quiz, // クイズはループ
     index: 0,
     playing: true,
     stepStartedAt: 0,
     timer: null,
+    quiz: !!req.quiz,
   };
   playStep(true);
   return { ok: true, names: prog.names };
@@ -130,6 +156,7 @@ function playStep(sound: boolean) {
     loop: p.loop,
     playing: p.playing,
     bpm: p.bpm,
+    quiz: p.quiz,
   };
   broadcast("chord", { ...current, replay: sound });
   p.stepStartedAt = Date.now();
@@ -243,7 +270,7 @@ function status() {
     audioReady: list.filter((c) => c.audioReady).length,
     midiInputs: [...new Set(list.flatMap((c) => c.midiInputs))],
     midiEvents: list.reduce((a, c) => a + c.midiEvents, 0),
-    current: current ? { title: current.title, notes: current.notes.map((n) => n.name) } : null,
+    current: current ? { title: current.title, notes: current.notes.map((n) => n.name), quiz: !!current.quiz } : null,
     progression: progressionInfo(),
   };
 }
@@ -311,13 +338,24 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       const r = resolvePlay(body);
       if (!r.ok) return json(res, 400, { ok: false, error: r.error });
       stopProgression();
-      current = { ...r.payload, id: nextId++ };
+      current = { ...r.payload, id: nextId++, quiz: !!body.quiz };
+      if (current.quiz) startQuizLoop();
       broadcast("chord", { ...current, replay: true });
       return json(res, 200, { ...status(), played: current });
     }
     if (req.method === "POST" && url.pathname === "/api/parse") {
       const r = resolvePlay((await readJson(req)) as PlayRequest);
       return json(res, r.ok ? 200 : 400, r.ok ? { ok: true, parsed: r.payload } : r);
+    }
+    if (req.method === "POST" && url.pathname === "/api/reveal") {
+      // クイズの答えを出す。音は鳴らし直さない
+      stopQuizLoop();
+      if (prog) prog.quiz = false;
+      if (current) {
+        current = { ...current, quiz: false };
+        broadcast("chord", { ...current, replay: false });
+      }
+      return json(res, 200, status());
     }
     if (req.method === "POST" && url.pathname === "/api/clear") {
       stopProgression();
