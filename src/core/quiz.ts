@@ -1,4 +1,4 @@
-// クイズで出すコード（ランダム出題用）。レベルが上がると下の段も混ぜる
+// Chords for random quizzes. Higher levels also include the rows below
 export const QUIZ_ROOTS = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 export const QUIZ_KINDS = [
   ["", "m"],

@@ -1,263 +1,304 @@
 # claude_chord
 
-Claudeがピアノのコードを教えるときの出力先にするwebインターフェイス。
+A web interface that Claude uses as its output when teaching piano chords.
 
-## やること
+## What it does
 
-- 「〇〇コード弾いて」と言われたら、web上の鍵盤に色をつけて、同時に音を出す
-- 複数のコード（進行）を弾くときは、全部のコードを四角で並べて表示し、今弾いているコードを青で塗る。各コードの長さは拍数で持ち（1/4拍刻み）、四角の横幅は拍数に比例する
-- MIDIキーボードの入力を検知したら、いま押さえているコードの候補を確率つきで表示する
-- 指定した BPM でメトロノームを鳴らす。MIDI を録音して（ペダルとメトロノームのクリックの時刻も一緒に）、Claude や ChatGPT が中身を読めるようにする
-- スマホの ChatGPT Work（ライブ音声対話）から、話しかけるだけで演奏できるようにする。ChatGPT のコンテナの curl で ngrok 経由の URL を叩く。ChatGPT 用の MCP サーバーもあるが、権限の都合で未使用
+- When asked to "play X chord", color the keys on the on-screen keyboard and play the sound at the same time
+- For several chords (a progression), show all of them as a row of boxes and fill the chord being played in blue. Each chord's length is kept in beats (quarter-beat steps), and the box width is proportional to the beats
+- When MIDI keyboard input is detected, show candidates for the chord being held, with probabilities
+- Play a metronome at a given BPM. Record MIDI (together with pedal and metronome click times) so Claude or ChatGPT can read it
+- Let the user play just by talking to ChatGPT Work (live voice) on a phone. ChatGPT's container calls a URL through ngrok with curl. There is also an MCP server for ChatGPT, but it is unused because of permission limits
 
-これだけ。
+That's all.
 
-## やらないこと
+## What it does not do
 
-- 拍子（小節線、3/4 や 4/4 の設定）。長さは「各コードが何拍か」だけで表す
-- 3連符系の長さ（2/3拍など）。1/4拍刻みだけ
-- 1つのコードの中のリズム（刻み方、伴奏パターン）
-- 弾いている最中の MIDI の中身（どの音を弾いたか）を、そのつど Claude に渡すこと
-    - Claude や ChatGPT が MIDI の中身を読むのは、録音したもの（`./chord rec`）だけ。ユーザーが録音を頼んだときに使う
-    - 接続チェック用に、デバイス名と受信イベント数は `./chord status` で見える
-    - 画面どうし（PC とスマホなど）では、押さえている音を共有する（下の「MIDI入力からのコード推定」）。これは Claude には渡らない
-- 曲の譜面やメロディの表示
+- Meter (bar lines, 3/4 or 4/4 settings). Length is expressed only as "how many beats each chord lasts"
+- Triplet-type lengths (2/3 beat etc.). Quarter-beat steps only
+- Rhythm inside a single chord (strumming, comping patterns)
+- Passing live MIDI content (which notes are played) to Claude as it happens
+    - Claude or ChatGPT reads MIDI content only from recordings (`./chord rec`). Use them when the user asks for a recording
+    - For connection checks, device names and the received event count are visible in `./chord status`
+    - Between screens (PC and phone etc.), the held notes are shared (see "Chord detection from MIDI input" below). This does not reach Claude
+- Showing scores or melodies of songs
 
-## 「〇〇弾いて」と言われたときの手順
+## Language
 
-1. `./chord "<コード名>"` を実行する。サーバーが止まっていれば裏で自動起動する
-2. 出力の「構成音」「鳴らす音」を読んで、意図どおりの音かを自分で確認する。違ったらオプションか音名指定で弾き直す
-3. 出力に `ブラウザ: 未接続` とあれば `./chord open` でブラウザを開いてから、もう一度弾く
-4. `音声: まだ有効になっていない` とあれば、普通のブラウザのタブで開いている。`./chord open` は自動再生を許可した専用の Chrome ウィンドウ（`--app` と `--autoplay-policy=no-user-gesture-required`、プロファイルは `.run/chrome-profile`）を開くので、最初から音が出る。普通のタブを閉じてもらってから `./chord open` で開き直すか、そのタブで一度クリックしてもらう（両方開いていると音が二重になる）
-5. 「A」「A♭」のように音名だけ言われても、ここではコードの話なのでコード（A メジャーなど）として弾く。単音で弾くのは「ラの音」「単音で」と言われたときだけ
-6. エラーが出たら推測で別のコードを鳴らさない。エラー内容を読んで表記を直すか、ユーザーに確認する
+- Reply to the user in the user's language
+- The app's default language is English; Japanese is the other choice. See "i18n" below for how it is set
 
-### 書き方の対応表
+## Steps when asked to "play X"
 
-| 言われたこと | コマンド |
+1. Run `./chord "<chord name>"`. If the server is not running, it starts in the background automatically
+2. Read `Tones:` and `Plays:` in the output (`構成音:` / `鳴らす音:` in Japanese; `LH` = left hand) and check yourself that they are the intended notes. If not, replay with options or by naming the notes
+3. If the output says `Browser: not connected` (`ブラウザ: 未接続`), open it with `./chord open` and play again
+4. If it says `Audio: not enabled yet` (`音声: まだ有効になっていない`), the page is open in a normal browser tab. `./chord open` opens a dedicated Chrome/Edge window with autoplay allowed (`--app` and `--autoplay-policy=no-user-gesture-required`, profile in `.run/chrome-profile`), so sound works from the start. Ask the user to close the normal tab and reopen with `./chord open`, or to press "Enable sound" / click once in that tab (if both are open, the sound plays twice)
+5. Even if only a note name is said, like "A" or "A flat", this is about chords, so play it as a chord (A major etc.). Play a single note only when asked for "the note A" / "single note" (in Japanese, e.g. 「ラの音」「単音で」)
+6. If there is an error, do not guess and play a different chord. Read the error and fix the notation, or check with the user
+
+### Phrase-to-command table
+
+| What was said | Command |
 |---|---|
-| Cmaj7 弾いて | `./chord "Cmaj7"` |
-| Dm7 の第1転回形 | `./chord "Dm7" --inv 1` |
-| G7(b9,13) をドロップ2で | `./chord "G7(b9,13)" --voicing drop2` |
-| シェルボイシングで | `--voicing shell`（ルート + 3度 + 7度） |
-| 左手ルートと5度、右手で残り | `--voicing spread` |
-| 片手で下から積む | `--voicing onehand` |
-| アルペジオで | `--arp` |
-| 長めに | `--dur 6` |
-| ボイシングを1音ずつ指定 | `./chord "F3 A3 C4 E4"`（C4 = 中央C） |
-| 進行を弾いて（コードはいくつでも） | `./chord prog "AbM7" "G7" "Cm7" "Eb7"`（既定 BPM 80・拍数を書かなければ1コード2拍 = 1.5秒） |
-| コードごとに長さを変えて | `./chord prog "CM7:3" "Bm7:2" "Bbm7:1" "Am7:1/2"`（コロンの後ろが拍数。`3` `1/2` `0.75` `1.5` など、1/4拍刻みで 0.25〜16） |
-| 進行をループ、テンポ指定 | `./chord prog "Dm7" "G7" "CM7" --bpm 100 --loop` |
-| 拍数を書いていないコードを4拍に | `--beats 4` |
-| 3番目を半拍に | `./chord len 3 1/2` |
-| 一時停止／再開 | `./chord pause` ／ `./chord resume` |
-| 3番目のコードへ | `./chord jump 3`（停止中ならそのコードだけ鳴らす。再生中ならそこから続ける） |
-| テンポを変えて | `./chord bpm 120` |
-| クイズを出して（何のコードか当てる） | `./chord quiz`（ランダム。`--level 1` 三和音、`2` 7th など（既定）、`3` テンションまで混ぜる） |
-| 自分で選んだコードでクイズ | `./chord "Am7" --quiz`、進行なら `./chord prog "Dm7" "G7" "CM7" --quiz`（コマンドにコード名が出るので、ユーザーにターミナルが見えていると答えがばれる） |
-| 答えを見せて | `./chord reveal`（答えを出力し、画面にも出す。画面の「答えを見る」ボタンでも同じ） |
-| 消して／全部止めて | `./chord clear`（進行も消える。ブラウザのリセットボタンでも同じ） |
-| メトロノーム 100 で | `./chord metro 100`（止めるのは `./chord metro off`） |
-| 10秒録音して | `./chord rec 10`（終わるまで待って中身を出す。`--bpm 100` でメトロノームも鳴らす） |
-| 録音を始めて／止めて | `./chord rec start [秒]` ／ `./chord rec stop` |
-| さっきの録音を見て | `./chord rec show [ID]`（既定は最新。`--json` で生データ、`./chord rec list` で一覧） |
+| Play Cmaj7 | `./chord "Cmaj7"` |
+| Dm7 first inversion | `./chord "Dm7" --inv 1` |
+| G7(b9,13) as drop 2 | `./chord "G7(b9,13)" --voicing drop2` |
+| Shell voicing | `--voicing shell` (root + 3rd + 7th) |
+| Left hand root and 5th, right hand the rest | `--voicing spread` |
+| Stack in one hand from the bottom | `--voicing onehand` |
+| As an arpeggio | `--arp` |
+| Longer | `--dur 6` |
+| Specify the voicing note by note | `./chord "F3 A3 C4 E4"` (C4 = middle C) |
+| Play a progression (any number of chords) | `./chord prog "AbM7" "G7" "Cm7" "Eb7"` (default BPM 80; chords without beats get 2 beats = 1.5 s) |
+| Different length per chord | `./chord prog "CM7:3" "Bm7:2" "Bbm7:1" "Am7:1/2"` (beats after the colon: `3` `1/2` `0.75` `1.5` etc., quarter-beat steps, 0.25–16) |
+| Loop a progression, set tempo | `./chord prog "Dm7" "G7" "CM7" --bpm 100 --loop` |
+| Make chords without beats 4 beats | `--beats 4` |
+| Make the 3rd one half a beat | `./chord len 3 1/2` |
+| Pause / resume | `./chord pause` / `./chord resume` |
+| Go to the 3rd chord | `./chord jump 3` (when stopped, plays only that chord; when playing, continues from there) |
+| Change the tempo | `./chord bpm 120` |
+| Give me a quiz (guess the chord) | `./chord quiz` (random. `--level 1` triads, `2` sevenths etc. (default), `3` mixes in tensions) |
+| Quiz with a chord you chose | `./chord "Am7" --quiz`; for a progression `./chord prog "Dm7" "G7" "CM7" --quiz` (the chord name appears in the command, so the answer leaks if the user can see the terminal) |
+| Show the answer | `./chord reveal` (prints the answer and shows it on screen; same as the "Show answer" button) |
+| Clear / stop everything | `./chord clear` (also clears the progression; same as the reset button in the browser) |
+| Metronome at 100 | `./chord metro 100` (stop with `./chord metro off`) |
+| Record 10 seconds | `./chord rec 10` (waits until done and prints the content. `--bpm 100` also starts the metronome) |
+| Start / stop recording | `./chord rec start [sec]` / `./chord rec stop` |
+| Look at the last recording | `./chord rec show [ID]` (latest by default. `--json` for raw data, `./chord rec list` for the list) |
+| Switch language | `./chord lang ja` / `./chord lang en` (`./chord lang` prints the current one) |
+| Download the piano samples | `./chord samples` (same as `npm run samples`) |
+| Start / manage the remote entry for ChatGPT | `./chord remote start` / `url` / `stop` / `log [n]` / `prompt` (see the ChatGPT Work section) |
 
-- 進行の状態は `./chord status` の「進行:」行で見える（今のコードが `[ ]`）
-- ブラウザ側の操作：四角をクリックでそのコードへ（停止中はそのコードだけ、再生中はそこから続く）、四角の右端をドラッグで長さを変える（1/4拍刻みに吸い付く）、「一時停止／再生」ボタンと Space で切り替え、BPM スライダー（進行のときだけ出る）
-- 四角は1拍 56px（スマホ幅は 36px）で並び、パネルに入らない分は次の行に折り返す。パネルに入るのは全体で11拍くらいまで
-- 基本は1行に4コード。拍数が自由なとき（曲の拍数に縛られないとき）は、4コードが1行に収まる拍数で弾く。既定の1コード2拍なら4コードで8拍なので入る
-    - 1コード4拍にしない。4コードで16拍になり、3つ目から2行目に落ちる
-    - 曲のコードのように拍数に意味があるときは、曲どおりの拍数を優先する。長い進行（サビ1周など）は折り返してよい
-- 四角の文字は幅に合わせて小さくなり、入らなければ縦書きになる。細い四角は拍数の表示を隠す（ホバーで出る）
-- 四角の枠は box-shadow で内側に描いている（border や負のマージンにすると1つごとに1.5pxずれて、境目が拍のグリッドから外れる）。ドラッグ中は1/4拍のグリッドを出し、右端はそこに吸い付く
-- 進行のタイミングはサーバーが持っている（`setTimeout`）。ブラウザやCLIは命令を送るだけ
+- Entry point: `./chord` on Linux and macOS, `chord.cmd` on Windows, `npm run chord -- <args>` anywhere. The examples here use `./chord`
+- The progression state is visible in the `Progression:` line of `./chord status` (current chord in `[ ]`)
+- Browser-side controls: click a box to go to that chord (when stopped, only that chord; when playing, continues from there), drag a box's right edge to change its length (snaps to quarter beats), the pause/play button and Space toggle, BPM slider (shown only for progressions)
+- Boxes are laid out at 56px per beat (36px at phone width), wrapping to the next row when they don't fit the panel. The panel fits about 11 beats in total
+- Basically 4 chords per row. When the beats are free (not bound by a song's beats), play with beats that fit 4 chords in one row. The default 2 beats per chord gives 8 beats for 4 chords, which fits
+    - Do not use 4 beats per chord. That makes 16 beats for 4 chords, and from the 3rd chord they drop to the 2nd row
+    - When beats have meaning, as with a song's chords, the song's beats take priority. Long progressions (a whole chorus etc.) may wrap
+- Box text shrinks to fit the width, and becomes vertical if it still doesn't fit. Narrow boxes hide the beat count (shown on hover)
+- Box borders are drawn inside with box-shadow (with border or negative margins, each box shifts by 1.5px and the edges leave the beat grid). While dragging, a quarter-beat grid is shown and the right edge snaps to it
+- Progression timing is held by the server (`setTimeout`). The browser and CLI only send commands
 
-- クイズ（`--quiz`）
-    - 画面ではコード名を「?」にし、構成音・度数・注意書き・英語の音名（ABC）を出さない。鍵盤の色とドレミは出す（「鳴らした音」もドレミだけ）。音だけで当てたい人は画面を見なければいい
-    - CLI の出力でも答えを伏せる（ターミナルからユーザーに見えるため）。`./chord status` も「?」になる
-    - クイズは Claude が出題者。何を出すかは Claude が意図を持って選び、答えを知っている状態で出す。シャッフルで選んで「私も知らない」にしない
-    - コマンドにコード名がそのまま出ると答えが見えるので、base64 で隠して渡す（例: `./chord "$(echo RWI3 | base64 -d)" --quiz`）。進行も同じ
-    - `./chord quiz`（ランダム）は、ユーザーがランダムでいいと言ったときだけ使う
-    - Claude は返事にコード名を書かない。「出した。わかったら答えて」くらいにする
-    - ユーザーが答えたら、正解か不正解かだけ言って終わる。解説、構成音の比較、曲の中での役割、「次の問題を出す？」などは、聞かれたときだけ
-        - 正解なら「正解。」と言って `./chord reveal` する
-        - 不正解なら「不正解。」だけ。正解は言わず、`./chord reveal` もしない。クイズはそのまま鳴らし続けて、もう一度答えてもらう
-        - 正解を言うのは、ユーザーが「答えは？」「わからん」などと聞いたときだけ
-    - 「?」のあいだはループする。1コードは4拍（BPM 80 で3秒）ごとに鳴らし直し、進行は `--loop` を付けなくてもループする。答えを出すと（reveal）止まる。サーバーが鳴らしている
-    - 次の `./chord` で新しいコードを弾けばクイズは終わる（`--quiz` を付ければ次の問題）
+- Quiz (`--quiz`)
+    - On screen, the chord name becomes "?", and chord tones, degrees, warnings are not shown. Key colors and the key note names are shown (in Japanese mode, only ドレミ — English letter names (ABC) are hidden; "notes played" also shows only ドレミ). People who want to guess by ear alone can just not look at the screen
+    - The CLI output also hides the answer (because the user can see the terminal). `./chord status` also shows "?"
+    - Claude is the quizmaster. Claude chooses what to ask deliberately and knows the answer when asking. Do not pick by shuffling and end up "not knowing either"
+    - If the chord name appears as-is in the command, the answer is visible, so pass it hidden with base64 (e.g. `./chord "$(echo RWI3 | base64 -d)" --quiz`). Same for progressions
+    - Use `./chord quiz` (random) only when the user says random is fine
+    - Claude does not write the chord name in its reply. Something like "Here it is. Tell me when you know." is enough
+    - When the user answers, say only whether it is correct or not and stop. Explanations, comparison of chord tones, the role in a song, "want another question?" etc. only when asked
+        - If correct, say "Correct." (in the user's language) and run `./chord reveal`
+        - If wrong, say only "Wrong." Do not say the answer and do not run `./chord reveal`. Keep the quiz playing and let them answer again
+        - Say the answer only when the user asks, e.g. "what is it?" / "I give up"
+    - While "?" is shown it loops. A single chord is replayed every 4 beats (3 s at BPM 80), and a progression loops even without `--loop`. Revealing the answer stops it. The server does the playing
+    - The quiz ends when the next `./chord` plays a new chord (add `--quiz` for the next question)
 
-- 解釈だけ見たいとき（鳴らさない）は `./chord --dry "<コード名>"`
-- 異名同音は入力どおりに綴る。キーに合った綴りで渡す（Ebのキーなら `D#` ではなく `Eb`）
-- 対応している表記: `M7 maj7 △7 ^`、`m min mi -`、`dim o °`、`m7b5 m7-5 ø`、`aug + #5`、`sus sus2 sus4`、`6 m6 6/9 69`、`add9 add2 add11`、`9 11 13`、`b9 #9 #11 b13`（`-9 +9` も可）、括弧テンション `7(b9,13)`、`alt`、`omit3 no5`、`mM7 m(maj7)`、オンコード `C/E` `ConE`、全角や `♯♭` も可
-- 慣例上の省略はしている。ドミナント11thは3度を省略、ドミナント／メジャー13thは11度を省略。出力の「注意:」に出るので、生徒に説明するときはそれも伝える
+- To see only the interpretation (without playing): `./chord --dry "<chord name>"`
+- Enharmonics are spelled as input. Pass spellings that fit the key (in Eb, `Eb`, not `D#`)
+- Supported notation: `M7 maj7 △7 ^`, `m min mi -`, `dim o °`, `m7b5 m7-5 ø`, `aug + #5`, `sus sus2 sus4`, `6 m6 6/9 69`, `add9 add2 add11`, `9 11 13`, `b9 #9 #11 b13` (`-9 +9` also OK), parenthesized tensions `7(b9,13)`, `alt`, `omit3 no5`, `mM7 m(maj7)`, slash chords `C/E` `ConE`, full-width characters and `♯♭` also OK
+- Customary omissions are applied. Dominant 11th omits the 3rd; dominant/major 13th omits the 11th. These appear as `Note:` lines in the output (`注意:` in Japanese), so mention them when explaining to a student
 
-## 構成
+## Structure
 
 ```
-chord                  Claude が叩く CLI（tsx で src/cli/chord.ts を起動）
-src/core/notes.ts      音名・綴り・MIDI番号
-src/core/chord.ts      コード名パーサ（コード名 → 度数つき構成音）
-src/core/voicing.ts    ボイシング（構成音 → 鍵盤上の音）
-src/core/detect.ts     MIDI入力からのコード推定（ブラウザ側で使う）
-src/core/request.ts    CLI / サーバー共通の「弾いて」処理
-src/server/server.ts   ローカルサーバー（127.0.0.1:5175、SSE でブラウザへ送信）
-src/web/main.ts        ブラウザ側（鍵盤表示、Tone.js で再生、Web MIDI）
-public/                index.html, style.css, samples/（ピアノ音源）
-src/mcp/server.ts      ChatGPT 用の MCP サーバー（127.0.0.1:5180/mcp、既存サーバーの REST API を呼ぶだけ）
-scripts/midi-check.sh  MIDIキーボードの接続チェック
-scripts/tunnel.sh      MCP サーバーと tunnel-client の起動（install / setup / run / mcp）
-src/remote/gateway.ts  ChatGPT Work から curl で叩く演奏の入口（127.0.0.1:5190、トンネル経由）
-scripts/remote.sh      入口と ngrok の起動（start / url / stop / log）
-src/core/take.ts       MIDI の録音を AI が読む文字にする
-test/                  テスト
+chord                     CLI that Claude calls on Linux/macOS (runs src/cli/chord.ts with tsx)
+chord.cmd                 The same entry point for Windows
+src/cli/chord.ts          CLI main (commands, HELP text)
+src/cli/remote.ts         `chord remote start|url|stop|log|prompt` (remote gateway + ngrok)
+src/cli/samples.ts        `chord samples` (download piano samples into public/samples)
+src/node/proc.ts          Cross-platform process handling (spawn, kill tree, find Chrome/Edge, open URL). No shell
+src/node/lang.ts          Language for Node processes (env > settings.json > English)
+src/core/i18n.ts          L(en, ja), msg / tr, language resolver (shared by Node and browser)
+src/core/notes.ts         Note names, spelling, MIDI numbers
+src/core/chord.ts         Chord name parser (chord name → chord tones with degrees)
+src/core/voicing.ts       Voicing (chord tones → notes on the keyboard)
+src/core/detect.ts        Chord detection from MIDI input (used in the browser)
+src/core/request.ts       "Play" handling shared by CLI and server
+src/core/take.ts          Turns a MIDI recording into text the AI reads
+src/server/server.ts      Local server (127.0.0.1:5175, sends to browsers over SSE)
+src/web/main.ts           Browser side (keyboard, playback with Tone.js, Web MIDI)
+public/                   index.html, style.css, samples/ (piano samples)
+src/mcp/server.ts         MCP server for ChatGPT (127.0.0.1:5180/mcp, just calls the existing server's REST API)
+src/remote/gateway.ts     Entry for playing via curl from ChatGPT Work (127.0.0.1:5190, through the tunnel)
+scripts/midi-check.sh     MIDI keyboard connection check (Linux only, ALSA)
+scripts/tunnel.sh         Starts the MCP server and tunnel-client (install / setup / run / mcp)
+.github/workflows/ci.yml  CI: typecheck, tests, and a server start on ubuntu / macos / windows
+test/                     Tests
 ```
 
-- ブラウザ用の `public/app.js` はサーバー起動時に esbuild で自動ビルドされる
-- コードを変えたら `./chord stop` してから次の `./chord ...` で起動し直す（ビルドも走る）。ブラウザは再読み込み
-- ポートは `CLAUDE_CHORD_PORT` で変えられる
-- ピアノ音源は `npm run samples` で `public/samples/` に落とす。無ければネットから直接読む
+- The browser bundle `public/app.js` is built automatically with esbuild when the server starts
+- After changing code, `./chord stop`, then the next `./chord ...` restarts it (and rebuilds). Reload the browser
+- The port can be changed with `CLAUDE_CHORD_PORT`
+- Piano samples are downloaded into `public/samples/` with `./chord samples` (`npm run samples`). Without them, they load directly from the web
+- Process handling goes through `src/node/proc.ts` so it works on Linux, macOS and Windows. Do not add bash-only steps to the normal flow; start fixed programs with fixed arguments, no shell
 
-## ChatGPT からの操作（MCP + Secure MCP Tunnel）
+## Platforms
 
-経路: ChatGPT → OpenAI Secure MCP Tunnel → tunnel-client（このPC、外向きHTTPSだけ）→ `src/mcp/server.ts`（127.0.0.1:5180/mcp）→ 既存サーバー（127.0.0.1:5175）の REST API → SSE → ブラウザ
+- Linux, macOS, Windows (without WSL). Needs Node.js 22+ and Chrome or Edge (Web MIDI and autoplay)
+- `./chord open` finds Chrome / Chromium / Edge in the usual places for each OS. `CLAUDE_CHORD_CHROME` overrides the browser path
+- Developed and used on Linux (Ubuntu). macOS and Windows are not yet tested on real hardware; CI (`.github/workflows/ci.yml`) runs typecheck, tests and a server start on all three. Do not claim they are confirmed working
+- `scripts/midi-check.sh` is Linux-only (ALSA). On macOS/Windows, check MIDI with `./chord status`
+- `scripts/tunnel.sh` (MCP path) is bash
 
-- MCP サーバーは Streamable HTTP のステートレス（`enableJsonResponse`）。公式 SDK `@modelcontextprotocol/sdk` を使う
-- ツールは `play_chord` `play_progression` `play_notes` `stop` `get_status` だけ。シェル実行やファイル操作は公開しない。足すときも演奏に必要な決まった操作だけにする
-- 演奏のタイミングは既存サーバーが持つ。ChatGPT からは音符列とテンポをまとめて1回で送る（`play_notes` は音名リスト、`asNotes: true` で "C4" 1音でも読む）
-- 127.0.0.1 だけで待ち受ける。ポートは開けない。Origin ヘッダーが localhost 以外なら 403（ブラウザ経由の DNS rebinding 対策）。tunnel-client は Origin を付けない
-- 秘密情報（`CONTROL_PLANE_API_KEY` = Runtime API key、`CONTROL_PLANE_TUNNEL_ID`）は `~/.config/claude-chord/tunnel.env`（chmod 600）に置く。リポジトリ・`.run/` のプロファイル・フロントエンドには入れない。プロファイルには `env:CONTROL_PLANE_API_KEY` という参照だけが入る
-- tunnel-client は `.run/bin/` に GitHub の公式リリースから入れる（`scripts/tunnel.sh install`、SHA256 を照合）。版は `TUNNEL_CLIENT_VERSION`（既定 v0.0.21）
-- 起動: `scripts/tunnel.sh run`（Webアプリと MCP サーバーを裏で起動し、tunnel-client を前面で動かす）。ChatGPT から使うあいだは動かしておく
-- 確認: ローカルは `curl` で `/mcp` に JSON-RPC（initialize → tools/list → tools/call）。トンネルは `http://127.0.0.1:5181/readyz` と `/ui`
-- MCP サーバーのコードを変えたら、`.run/mcp.pid` のプロセスを止めて `scripts/tunnel.sh run` し直す。ChatGPT 側はツール一覧が承認時点で固定されるので、ツールを変えたらプラグインの更新（再スキャン）が要る
-- 未確認のこと: ChatGPT のプラン・ワークスペースでカスタム MCP が使えるか、Live 音声モードからカスタム MCP のツールを呼べるか。決めつけず、ユーザーに実機で試してもらう
+## i18n
 
-## ChatGPT Work（ライブ音声対話）からの操作（curl + ngrok）
+- English is the default; Japanese is the other choice
+- The language is set by: the EN / 日本語 tabs next to the title (remembered in the browser via localStorage, and also saved through the server to `~/.config/claude-chord/settings.json`), `./chord lang ja|en`, or env `CLAUDE_CHORD_LANG` (overrides the settings file). One switch changes the screen, the CLI output and the remote replies together
+- Every user-visible string goes through `L(en, ja)` from `src/core/i18n.ts`. Text made in one process and shown in another (e.g. chord warnings made on the server and shown in each browser) is carried as a `Msg` (`msg(en, ja)`) and picked with `tr()`
+- When adding a string, add both English and Japanese. Keep existing Japanese text verbatim
+- Static text in `public/index.html` is English with the Japanese in a `data-ja` attribute
+- In English the keys show letter names (C D E); in Japanese, fixed-do solfège (ドレミ)
+- The ChatGPT prompt exists in both READMEs: `README.md` (English) and `README.ja.md` (Japanese). `./chord remote prompt` picks one by the current language
 
-経路: スマホに話す → ChatGPT Work → コンテナの curl → `https://<ngrok の固定ドメイン>/p/<token>/...` → `src/remote/gateway.ts`（127.0.0.1:5190）→ 既存サーバー → SSE → ブラウザ
+## Operation from ChatGPT (MCP + Secure MCP Tunnel)
 
-- 起動は `scripts/remote.sh start`。叩く URL（`REMOTE_PLAY_URL`）を出す。ngrok は無料アカウントの固定ドメインなので、起動し直しても URL は変わらない
-- 外に出すのは `play` `quiz` `reveal` `check` `stop` `pause` `resume` `toggle` `jump` `bpm` `len` `status` `metro` `rec` `recstop` `take`（CLI と同じ操作）と、WebUI（`/p/<token>/ui/`）だけ
-    - `rec` はすぐ返る（ChatGPT の curl を長く待たせない）。終わったら `take` で読む
-- WebUI はリンクを知っていれば別の端末のブラウザで開ける（PC は起動したまま）。`/p/<token>/ui/*` を既存サーバーにそのまま中継する。POST は WebUI が使う決まった `/api/*` だけ通す。`/p/<token>` を開くと `ui/` に飛ぶ
-    - 中継の下で動くように、`index.html` と `main.ts` のパスは相対（`style.css`、`api/...`、`events`、`samples/`）にしてある。`/` 始まりに戻さない
-    - ngrok の無料版は、ブラウザで初めて開いたときに警告ページ（ERR_NGROK_6024）を挟む。「Visit Site」を押せば以降は出ない
-    - 開いた端末でも音が鳴る（各ブラウザがそれぞれ鳴らす）
-- クイズ中の返事と `status` は答えを伏せる。答えが出るのは `reveal` だけ
-- `play` は `chord=Am7`、`chords=Dm7,G7:4,CM7`（括弧の中のカンマは区切らない）、`notes=C4,D4,C4+E4+G4:2`（`+` で和音）のどれか1つ。`bpm` `beats` `loop=1` `voicing` `arp=1` `inv` `dur` `quiz=1` も付けられる。`#` を含むので `curl -sG ... --data-urlencode` で送る
-- トークンは `~/.config/claude-chord/remote-token`（chmod 600、初回に自動生成）。リポジトリに入れない。ログ（`.run/remote.jsonl`）ではトークンを伏せている
-- 1分に60回まで
-- ChatGPT Work に貼るプロンプトは README の `<!-- prompt:start -->` 〜 `<!-- prompt:end -->` の中（`BASE=` の行に URL が入る）。`scripts/remote.sh prompt` で埋めて出す。操作や決まりを変えたら、このプロンプトも直す
-- ChatGPT のコンテナは外向きの通信を全部 OpenAI のプロキシ（envoy）に通す。`trycloudflare.com` はそこで「Your request was blocked.」（403）にされる（robots.txt だけ通る）。ngrok、Dev Tunnels、zrok のドメインは通った（2026-11 時点）
-- Cloudflare の quick tunnel は robots.txt に Claude-User / ChatGPT-User を Disallow する行を足すので、Claude の URL を開く機能も止まる
+Path: ChatGPT → OpenAI Secure MCP Tunnel → tunnel-client (this PC, outbound HTTPS only) → `src/mcp/server.ts` (127.0.0.1:5180/mcp) → REST API of the existing server (127.0.0.1:5175) → SSE → browser
 
-## コード名の表記（画面全体で統一）
+- The MCP server is stateless Streamable HTTP (`enableJsonResponse`). Uses the official SDK `@modelcontextprotocol/sdk`
+- Tools are only `play_chord` `play_progression` `play_notes` `stop` `get_status`. No shell execution or file operations are exposed. When adding, add only fixed operations needed for playing
+- Playing timing is held by the existing server. From ChatGPT, send the note sequence and tempo together in one call (`play_notes` takes a list of note names; `asNotes: true` reads even a single "C4" as a note)
+- Listens only on 127.0.0.1. No ports are opened. If the Origin header is not localhost, 403 (against DNS rebinding through a browser). tunnel-client sends no Origin
+- Secrets (`CONTROL_PLANE_API_KEY` = Runtime API key, `CONTROL_PLANE_TUNNEL_ID`) go in `~/.config/claude-chord/tunnel.env` (chmod 600). Never in the repository, the `.run/` profile, or the frontend. The profile holds only the reference `env:CONTROL_PLANE_API_KEY`
+- tunnel-client is installed into `.run/bin/` from the official GitHub release (`scripts/tunnel.sh install`, SHA256 verified). Version is `TUNNEL_CLIENT_VERSION` (default v0.0.21)
+- Start: `scripts/tunnel.sh run` (starts the web app and MCP server in the background, runs tunnel-client in the foreground). Keep it running while using it from ChatGPT
+- Check: locally, JSON-RPC to `/mcp` with `curl` (initialize → tools/list → tools/call). The tunnel at `http://127.0.0.1:5181/readyz` and `/ui`
+- After changing MCP server code, stop the process in `.run/mcp.pid` and rerun `scripts/tunnel.sh run`. On the ChatGPT side the tool list is fixed at approval time, so changing tools requires updating (rescanning) the plugin
+- Unconfirmed: whether custom MCP is available on the user's ChatGPT plan/workspace, and whether Live voice mode can call custom MCP tools. Don't assume; have the user try on a real device
 
-- 入力がどう書かれていても、構成音から組み立て直した統一表記で表示する。Claude側もMIDI側も `src/core/name.ts` の `formatChordName` を通す
-- 規則は日本のコード譜で一般的な書き方
-    - `M7` `M9` `M13`、`m` `m7` `m9`、`mM7`、`m7(b5)`、`dim` `dim7`、`aug` `aug7` `augM7`
-    - `sus4` `sus2` `7sus4`、`6` `m6` `6(9)`、`add9` `madd9`
-    - 7th ありの自然な 9/11/13 は数字に吸収（`9` `11` `13`）、残りはカッコ（`7(b9,13)` `M7(#11)`）
-    - 省略は `(omit3)` `(omit5)`、オンコードは `/E`
-- 画面では `b` `#` を `♭` `♯` で出す（`pretty()`）。CLIの出力はASCIIのまま
-- 統一表記はそのままパーサに通る（テストで往復を確認している）。表記の規則を変えたら `npm test` を通す
-- サーバー側のコードを変えたら `./chord stop` で再起動しないと反映されない（`npm run build` はブラウザ側だけ）
+## Operation from ChatGPT Work (live voice) (curl + ngrok)
 
-## コード再生の仕様
+Path: talk to the phone → ChatGPT Work → curl in the container → `https://<ngrok fixed domain>/p/<token>/...` → `src/remote/gateway.ts` (127.0.0.1:5190) → existing server → SSE → browser
 
-- 一度に扱うのはコード1つ。弾き直したら前のコードは消える
-- デフォルト（close）のボイシング
-    - オンコードの分母、なければルートを左手で E2〜D#3 に置く
-    - 右手は構成音を全部、ルートから度数順（1, 3, 5, 7, 9...）に積む。転回はしない。4音以上でもルートを右手に残す（三和音に7度やテンションを足したのが見たままわかるように）
-    - 単発のコードと進行の1つ目は、右手の重心が E4〜F#4 付近になる位置に置く
-- 進行（`./chord prog`）の2つ目以降は、右手の高さを、前のコードの右手から各音の動きが一番小さいオクターブにする（積み方は変えない。転回はしない）。平均が G3〜D5 から外れると罰点をつけて、音域が上下に流れていかないようにしている（`voicing.ts` の `stackNearest`。`allowInversion` を true にすると転回も試すが、今は使っていない）。close のときだけ
-- 転回形 `--inv n` は片手で積む。オンコードとは同時に使えない
-- 解釈できないコード名はエラーにして、どこが読めなかったかを返す
+- Start with `./chord remote start`. It prints the URL to call (`REMOTE_PLAY_URL`) and the screen link. ngrok uses the free account's fixed domain, so the URL doesn't change across restarts. Other subcommands: `./chord remote url`, `./chord remote stop` (stops the gateway and ngrok; the app keeps running), `./chord remote log [n]`, `./chord remote prompt`
+- ngrok must be installed and logged in (`ngrok config add-authtoken ...`)
+- Exposed are only `play` `quiz` `reveal` `check` `stop` `pause` `resume` `toggle` `jump` `bpm` `len` `status` `metro` `rec` `recstop` `take` (the same operations as the CLI), and the WebUI (`/p/<token>/ui/`)
+    - `rec` returns immediately (so ChatGPT's curl isn't kept waiting). Read it with `take` when done
+- The WebUI can be opened in a browser on another device by anyone with the link (PC stays on). `/p/<token>/ui/*` is relayed as-is to the existing server. Only the fixed `/api/*` POSTs the WebUI uses are allowed. Opening `/p/<token>` redirects to `ui/`
+    - So it works under the relay, paths in `index.html` and `main.ts` are relative (`style.css`, `api/...`, `events`, `samples/`). Do not change them back to start with `/`
+    - ngrok's free plan shows a warning page (ERR_NGROK_6024) the first time it's opened in a browser. Pressing "Visit Site" stops it from appearing again
+    - The device that opened it also plays sound (each browser plays on its own)
+- Replies during a quiz and `status` hide the answer. Only `reveal` gives the answer
+- `play` takes exactly one of `chord=Am7`, `chords=Dm7,G7:4,CM7` (commas inside parentheses don't split), `notes=C4,D4,C4+E4+G4:2` (`+` for chords). `bpm` `beats` `loop=1` `voicing` `arp=1` `inv` `dur` `quiz=1` can be added. They contain `#`, so send with `curl -sG ... --data-urlencode`
+- The token is in `~/.config/claude-chord/remote-token` (chmod 600, generated on first start). Never in the repository. The log (`.run/remote.jsonl`) masks the token
+- Up to 60 requests per minute
+- The prompt to paste into ChatGPT Work is between `<!-- prompt:start -->` and `<!-- prompt:end -->` in the README, inside a ```` fenced block (the URL goes on the `BASE=` line). English in `README.md`, Japanese in `README.ja.md`. `./chord remote prompt` fills it in and prints it. Keep the markers and the `BASE=` line in both files. When operations or rules change, update both prompts
+- ChatGPT's container routes all outbound traffic through OpenAI's proxy (envoy). `trycloudflare.com` gets "Your request was blocked." (403) there (only robots.txt passes). ngrok, Dev Tunnels and zrok domains passed (as of 2026-11)
+- Cloudflare quick tunnels add lines to robots.txt that Disallow Claude-User / ChatGPT-User, so Claude's URL-opening feature is also blocked
 
-## MIDI入力からのコード推定
+## Chord name notation (unified across the screen)
 
-- ブラウザの Web MIDI API で受ける（Chrome/Edge）。Chromeでは最初に MIDI の許可を求められる
-- サステインペダル（CC64）を踏んでいる間は、離した鍵盤も押さえている扱い。All Notes Off（CC123/120）で全部消す
-- 画面の鍵盤をマウスやタッチで押しても同じように推定する
-- 押さえている音（とペダル）は、ほかの画面にも流す。PC に挿した MIDI キーボードの入力を、別の端末で開いた画面でも見られるようにするため
-    - ブラウザが変化のたびに `POST /api/midi`（`{id, seq, notes, pedal}`）を送り、サーバーは送り主以外に SSE の `midi` イベントで流す。順番が入れ替わって届いたら `seq` の古いほうを捨てる
-    - サーバーは今の状態をメモリに持つだけ（新しくつないだ画面に送るため。切断したら消す）。`status`、CLI、ChatGPT 用の入口には出さない
-    - 受け取った側は表示と推定だけ。音は鳴らさない（ngrok 経由だと遅れるため）
-- 推定のやり方
-    - 12個のルート × 約50個のコードの型で候補を作る。型は `src/core/detect.ts` の `TEMPLATE_DEFS`。パーサで構成音を出しているので、表記の定義は一か所
-    - 足りない音（ルート 1.3、5度 0.45、その他 2.0）、余計な音（2.3）、最低音がルートでない（転回 0.35、分母が構成音外 0.9）、構成音の数、珍しさでコストをつける
-    - コストを softmax（温度 0.45）して確率にする。2%未満は出さない
-- 表示は確率が高いほど大きく太く、バーを長くする。グレーの濃淡は使わない
-- 推定の重みを変えたら `npm test` の detect 系テストを必ず通す
+- However the input is written, display a unified notation rebuilt from the chord tones. Both the Claude side and the MIDI side go through `formatChordName` in `src/core/name.ts`
+- The rules follow the common style of Japanese chord charts
+    - `M7` `M9` `M13`, `m` `m7` `m9`, `mM7`, `m7(b5)`, `dim` `dim7`, `aug` `aug7` `augM7`
+    - `sus4` `sus2` `7sus4`, `6` `m6` `6(9)`, `add9` `madd9`
+    - Natural 9/11/13 with a 7th are absorbed into the number (`9` `11` `13`); the rest go in parentheses (`7(b9,13)` `M7(#11)`)
+    - Omissions are `(omit3)` `(omit5)`; slash chords are `/E`
+- On screen, `b` `#` are shown as `♭` `♯` (`pretty()`). CLI output stays ASCII
+- The unified notation passes straight through the parser (round-trip is checked in tests). If you change the notation rules, pass `npm test`
+- Server-side code changes don't take effect until restarted with `./chord stop` (`npm run build` is only the browser side)
 
-## メトロノームと録音
+## Chord playback spec
 
-- メトロノーム
-    - 鳴らすのは各ブラウザ（音が有効な画面はそれぞれ鳴る）。サーバーは on/off と BPM だけ持って SSE の `metro` で配る。画面のボタンと BPM 欄でも操作できる。「BPM」ボタンはタップテンポ（2回目から、直近6回の間隔の平均。2秒あくと数え直す）
-    - 刻みは `performance.now()` の時計で決めて、AudioContext の時刻に直して予約する（`main.ts` の `scheduleClick`）。音が出ない状態でも刻みは進む
-    - アクセント（1拍目を強く）はない。拍子は持たない（やらないこと）
-- 録音
-    - 録るのは各ブラウザ。Web MIDI の時刻（`e.timeStamp`）とクリックの時刻が同じ時計なので、ずれがそのまま測れる。サーバーは開始と終了を SSE の `rec` で配る
-    - 終了時に各ブラウザが `POST /api/rec/upload` で送り、サーバーは音が一番多いものを `recordings/<YYYYMMDD-HHMMSS>.json` に保存する（`recordings/` は git に入れない）
-    - 記録するのは note on/off（強さつき）と CC64 の生の値。画面の鍵盤をマウスで押したものは入らない
-    - 最大 300 秒。録音中は画面の「録音」ボタンが赤橙になる
-- 読む（`src/core/take.ts` の `formatTake`）
-    - 時刻、拍の位置（最初のクリックが 1.00。クリックの間を線形に補うので途中でテンポが変わっても合う）、一番近い 1/4 拍からのずれ（ms）、音、強さ、押していた長さ、ペダルの踏む・離す
-    - 60ms 以内に押された音は1つの和音にまとめ、各音の遅れと推定のコード名を出す
-    - ユーザーに伝えるときは、数字を並べるだけでなく、何が早い・遅いかを言う。拍の解釈（どこを1拍目とみなすか）は推測なので、そう書く
+- Only one chord is handled at a time. Playing again clears the previous chord
+- Default (close) voicing
+    - The slash-chord bass, or otherwise the root, goes in the left hand in E2–D#3
+    - The right hand stacks all chord tones from the root in degree order (1, 3, 5, 7, 9...). No inversion. Even with 4+ notes, keep the root in the right hand (so that adding a 7th or tensions to a triad is visible as is)
+    - A single chord and the first chord of a progression are placed so that the right hand's center is around E4–F#4
+- From the 2nd chord of a progression (`./chord prog`), the right hand's height is the octave with the smallest movement of each note from the previous chord's right hand (stacking unchanged, no inversion). A penalty applies when the average leaves G3–D5, so the range doesn't drift up or down (`stackNearest` in `voicing.ts`. Setting `allowInversion` to true also tries inversions, but it is not used now). Close voicing only
+- Inversion `--inv n` stacks in one hand. Cannot be combined with a slash chord
+- Chord names that can't be parsed are errors, returning where parsing failed
 
-- MIDI 再生（画面）
-    - メイン画面の右端の縦長の → ボタンで、再生画面へ横にスライドする（ヘッダーと鍵盤は動かない）。← か Esc で戻る
-    - 録音を一覧から選ぶとプレイヤーが出る。再生／一時停止（Space）、2秒戻る・進む（← →）、シークバー、速さ 0.5 / 0.75 / 1
-    - ノートは上から落ちてきて、鍵盤の上端に当たったときに鍵盤が赤橙になり、音が鳴る（ペダルも再現する）。キャンバスで描き、x 位置は実際の鍵盤の要素の位置を測って合わせる（`measureKeys`）
-    - 右上の「ペダル」ボタンは表示だけの切り替え。押すとノートの長さをペダルで伸びた分まで含めて描く（離した時にペダルを踏んでいれば、ペダルを離すか同じ音をまた弾くまで）。押さなければ鍵盤を押していた長さ。音はどちらも同じ
-    - 縦の線は C の位置、点線はメトロノームのクリック、左端の黒い帯はペダルを踏んでいる間。ノートにはドレミを書く。コード名は出さない
-    - 色は決まりどおり白地に赤橙。参考画像の暗い背景やグラデーションは使わない
-    - 再生画面では Claude の青は鍵盤に出さない
-    - 再生はそのブラウザだけ。ほかの画面には流さない
+## Chord detection from MIDI input
 
-## MIDIキーボードの接続チェック
+- Received via the browser's Web MIDI API (Chrome/Edge). Chrome asks for MIDI permission the first time
+- While the sustain pedal (CC64) is down, released keys count as held. All Notes Off (CC123/120) clears everything
+- Pressing on-screen keys with mouse or touch is detected the same way
+- Held notes (and pedal) are streamed to other screens too, so MIDI keyboard input on the PC can be seen on a screen opened on another device
+    - The browser sends `POST /api/midi` (`{id, seq, notes, pedal}`) on every change, and the server forwards it to everyone except the sender as an SSE `midi` event. If they arrive out of order, the older `seq` is dropped
+    - The server keeps only the current state in memory (to send to newly connected screens; cleared on disconnect). Not exposed in `status`, the CLI, or the ChatGPT entry
+    - Receivers only display and detect. They don't play sound (it would lag through ngrok)
+- How detection works
+    - Candidates come from 12 roots × about 50 chord templates. Templates are `TEMPLATE_DEFS` in `src/core/detect.ts`. Chord tones come from the parser, so notation is defined in one place
+    - Costs for missing notes (root 1.3, 5th 0.45, others 2.0), extra notes (2.3), lowest note not the root (inversion 0.35, bass outside the chord 0.9), number of chord tones, and rarity
+    - Costs go through softmax (temperature 0.45) to become probabilities. Below 2% is not shown
+- Higher probability is shown larger, bolder, with a longer bar. No gray shades
+- If you change detection weights, always pass the detect tests in `npm test`
 
-MIDIを挿したと言われたら、Claudeが自分で確認して、直せるところは直す。
+## Metronome and recording
 
-- USB MIDIはmountするものではない。挿すとカーネルの `snd_usb_audio` が認識して、ALSAのポートとして出てくる
-- 確認の順番
-    1. `scripts/midi-check.sh` でUSB認識、ドライバ、ALSAポート、権限を見る
-    2. 全部OKなら `scripts/midi-check.sh --listen 10` を回し、その間にユーザーに鍵盤とペダルを触ってもらう。Note onとCC64が来るか見る
-    3. OS側でOKになったら、ブラウザ側を見る。`./chord status` の「MIDI入力（ブラウザから見えるもの）」にデバイス名が出て、ユーザーが弾くと「MIDI受信イベント数」が増えるか（3秒ごとに更新）
-- NGのときの対応
-    - USBに出ない：ケーブル（充電専用ケーブルが多い）、ハブ、機種の電源やUSBモード設定を疑う。`dmesg` の末尾も見る
-    - ドライバ未ロード：`sudo modprobe snd-usb-audio`
-    - 権限なし：`sudo usermod -aG audio $USER` のあと再ログイン
-    - ブラウザで見えない：Chrome/Edgeか、`localhost` で開いているか、サイトのMIDI許可が出ているか。ブラウザを開いたあとに挿した場合は再読み込み
-    - ブラウザにデバイス名は出るがイベント数が増えない：OS側の `--listen` では来ているかをまず見る。来ているならChromeを完全に終了して開き直す
-- sudoが要るコマンドはClaudeが勝手に実行しない。何をなぜ実行するかを書いて、ユーザーに `! sudo ...` で打ってもらう
-- 直したら、もう一度 `scripts/midi-check.sh --listen` と `./chord status` で確認してから終わる
+- Metronome
+    - Each browser plays it (every screen with audio enabled plays). The server holds only on/off and BPM and distributes them via the SSE `metro` event. Also controllable with the on-screen button and BPM field. The "BPM" button is tap tempo (from the 2nd tap, average of the last 6 intervals; resets after a 2-second gap)
+    - Ticks are timed on the `performance.now()` clock and converted to AudioContext time to schedule (`scheduleClick` in `main.ts`). Ticks advance even when there is no sound
+    - No accent (stronger beat 1). No meter (see "What it does not do")
+- Recording
+    - Each browser records. Web MIDI timestamps (`e.timeStamp`) and click times use the same clock, so offsets can be measured directly. The server distributes start and end via the SSE `rec` event
+    - At the end each browser sends `POST /api/rec/upload`, and the server saves the one with the most notes to `recordings/<YYYYMMDD-HHMMSS>.json` (`recordings/` is git-ignored)
+    - Recorded: note on/off (with velocity) and raw CC64 values. On-screen keys pressed with the mouse are not included
+    - Max 300 seconds. While recording, the on-screen "record" button turns orange-red
+- Reading (`formatTake` in `src/core/take.ts`)
+    - Time, beat position (the first click is 1.00; linearly interpolated between clicks so it fits even if the tempo changes), offset in ms from the nearest quarter beat, note, velocity, held length, pedal down/up
+    - Notes pressed within 60ms are grouped as one chord, with each note's delay and a guessed chord name
+    - When telling the user, don't just list numbers; say what is early or late. The beat interpretation (where beat 1 is) is a guess, so say so
 
-## デザイン
+- MIDI playback (screen)
+    - The tall → button on the right edge of the main screen slides horizontally to the playback screen (header and keyboard don't move). ← or Esc goes back
+    - Choosing a recording from the list shows the player. Play/pause (Space), back/forward 2 seconds (← →), seek bar, speed 0.5 / 0.75 / 1
+    - Notes fall from the top, and when they hit the top edge of the keyboard the key turns orange-red and sounds (pedal is reproduced too). Drawn on a canvas; x positions are matched by measuring the actual key elements (`measureKeys`)
+    - The "Pedal" button at top right only toggles the display. When on, note length includes what the pedal sustained (if the pedal is down at release, until the pedal is released or the same note is played again). When off, the length the key was held. The sound is the same either way
+    - Vertical lines are C positions, dotted lines are metronome clicks, the black band at the left edge is while the pedal is down. Notes are labeled with note names (ドレミ in Japanese). No chord names
+    - Colors follow the rules: orange-red on white. No dark backgrounds or gradients from reference images
+    - Claude's blue is not shown on the keyboard in the playback screen
+    - Playback is only in that browser. Not streamed to other screens
 
-- 白背景に黒文字。シンプルにする
-- 色は白と黒、強調色は2色だけ
-    - Claudeが鳴らした鍵盤：青 `#0038ff`
-    - MIDIで押さえた鍵盤：赤橙 `#ff3d00`
-    - 両方のときは上半分が青、下半分が赤橙
-- Claudeがやりがちな中間色の多用はさける。グレーの階調、淡いパステル、紫系のグラデーションは使わない
-- 影、角丸、グラデーション、絵文字アイコンもさける。罫線は黒の 1.5px
-- フォントは IBM Plex Sans JP と IBM Plex Mono
-- 参考：Anthropicの `frontend-design` スキル（AIっぽい見た目をさけるためのもの）
+## MIDI keyboard connection check
+
+When told a MIDI keyboard has been plugged in, Claude checks it itself and fixes what it can.
+
+- On Linux (ALSA)
+    - USB MIDI is not something you mount. When plugged in, the kernel's `snd_usb_audio` recognizes it and it appears as an ALSA port
+    - Order of checks
+        1. `scripts/midi-check.sh` checks USB recognition, driver, ALSA ports, permissions
+        2. If all OK, run `scripts/midi-check.sh --listen 10` and meanwhile have the user touch keys and pedal. Check that Note on and CC64 arrive
+        3. Once the OS side is OK, check the browser side (below)
+    - When something is wrong
+        - Not on USB: suspect the cable (many are charge-only), hub, the device's power or USB mode setting. Also look at the tail of `dmesg`
+        - Driver not loaded: `sudo modprobe snd-usb-audio`
+        - No permission: `sudo usermod -aG audio $USER`, then log in again
+- On macOS / Windows, `scripts/midi-check.sh` does not apply. Go straight to the browser check
+- Browser side (all OSes): in `./chord status`, the device name appears under `MIDI inputs (seen by the browser)`, and `MIDI events received` increases when the user plays (updated every 3 seconds)
+    - Not visible in the browser: is it Chrome/Edge, is it opened on `localhost`, is MIDI permission granted for the site. If plugged in after the browser was opened, reload
+    - The device name appears in the browser but the event count doesn't increase: first check whether events arrive at the OS level (`--listen` on Linux). If they do, fully quit Chrome and reopen
+- Claude does not run commands needing sudo on its own. Write what will be run and why, and have the user type `! sudo ...`
+- After fixing, confirm again with `scripts/midi-check.sh --listen` (Linux) and `./chord status` before finishing
+
+## Design
+
+- Black text on a white background. Keep it simple
+- Colors are white and black, with only two accent colors
+    - Keys played by Claude: blue `#0038ff`
+    - Keys held on MIDI: orange-red `#ff3d00`
+    - When both: top half blue, bottom half orange-red
+- Avoid the overuse of in-between colors Claude tends toward. No gray scales, pale pastels, or purple gradients
+- Also avoid shadows, rounded corners, gradients, and emoji icons. Rules are black 1.5px
+- Fonts are IBM Plex Sans JP and IBM Plex Mono
+- Reference: Anthropic's `frontend-design` skill (for avoiding an AI-looking design)
     - https://claude.com/resources/articles/improving-frontend-design-through-skills
-    - ただしこのスキルは背景にグラデーションやパターンを入れる方向も勧めている。そこは採用しない。白ベースのシンプルさを優先する
+    - However, that skill also recommends putting gradients or patterns in the background. That is not adopted. White-based simplicity comes first
 
-## 変更したときの確認
+## Checks after changes
 
-- `npm test`（パーサ・ボイシング・推定、100件以上）と `npm run typecheck` を通す
-- 画面を変えたらブラウザで実際に見る。ヘッドレスChromeでスクリーンショットを撮るなら、SSEで通信が終わらないので `waitUntil: "load"` を使う
-- ヘッドレスChromeで Web MIDI を許可するには `midi` と `midi-sysex` の両方を付ける
-- この環境のChromeでは、ALSAの仮想MIDIポートは一覧に出るのにイベントが届かなかった。MIDIの受信処理を確かめるときは、ページの `window.__feedMidi([0x90, 60, 100])` で生バイトを流す。実機での確認はユーザーに弾いてもらう
+- Pass `npm test` (parser, voicing, detection; 100+ cases) and `npm run typecheck`
+- If you change the screen, look at it in a real browser. When taking screenshots with headless Chrome, use `waitUntil: "load"` because SSE keeps the connection open
+- To allow Web MIDI in headless Chrome, grant both `midi` and `midi-sysex`
+- In this environment's Chrome, ALSA virtual MIDI ports appeared in the list but no events arrived. To test MIDI receive handling, feed raw bytes with `window.__feedMidi([0x90, 60, 100])` on the page. For real-device checks, have the user play
+- If you add user-visible text, add both languages (see "i18n") and check the screen in both
 
-## Claudeが守ること
+## Rules Claude follows
 
-- 著作権のある曲のメロディ、歌詞、特徴的な伴奏フレーズは出さない。コード進行や理論の説明はいい
-- 曲のコード進行を記憶から答えるときは、うろ覚えであることを言う。確認していない情報を確かなもののように書かない
-- 出典が読めなかったときは、読めなかったと言う。断片から推測したなら推測と書く
-- 曲のコードが一つに定まらないとき（採譜サイトごとに違う、簡単版と原曲寄りの版がある、など）は、勝手に一つ選んで鳴らさない。候補を複数並べ、それぞれの出典と違いを書いて、どれを弾くかユーザーに相談してから鳴らす
+- Reply to the user in the user's language
+- Do not output melodies, lyrics, or signature accompaniment phrases of copyrighted songs. Chord progressions and theory explanations are fine
+- When answering a song's chord progression from memory, say that the memory is vague. Do not write unverified information as if it were certain
+- If a source could not be read, say it could not be read. If you inferred from fragments, say it is an inference
+- When a song's chords are not settled (they differ between transcription sites, there are easy and closer-to-original versions, etc.), do not pick one and play it on your own. List multiple candidates with each source and the differences, and consult the user on which to play before playing

@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
-# Claude 用のエントリポイント。詳しくは ./chord --help
+# Entry point (Linux, macOS). On Windows use chord.cmd. Run ./chord --help for usage.
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec "$DIR/node_modules/.bin/tsx" "$DIR/src/cli/chord.ts" "$@"
+exec node "$DIR/node_modules/tsx/dist/cli.mjs" "$DIR/src/cli/chord.ts" "$@"

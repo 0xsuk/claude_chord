@@ -1,14 +1,14 @@
-// コード名の表記を一つの規則にそろえる。
-// 入力がどう書かれていても（maj7, △7, M7 ...）、構成音から組み立て直して同じ表記にする。
-// Claude側の表示も MIDI側の推定結果も、すべてこの関数を通す。
+// Unify chord names under one convention.
+// However the input is written (maj7, △7, M7 ...), the name is rebuilt from the chord tones.
+// Both Claude's chords and MIDI detection results go through this function.
 //
-// 規則（日本のコード譜で一般的な書き方）
-//   メジャー7th: M7, M9, M13     マイナー: m, m7, m9 ...   マイナーメジャー7th: mM7
-//   ハーフディミニッシュ: m7(b5)  ディミニッシュ: dim, dim7  オーギュメント: aug, aug7, augM7
-//   サス: sus4, sus2, 7sus4      シックス: 6, m6, 6(9), m6(9)
-//   7th なしのテンション: add9, add11 ...（変化テンションは (b9) のようにカッコ）
-//   7th ありのテンション: 自然な 9/11/13 は数字に吸収（9, 11, 13）、残りはカッコ: 7(b9,13)
-//   省略: (omit3) (omit5)        オンコード: /E
+// Convention (the style common in Japanese chord charts, also widely understood elsewhere)
+//   major 7th: M7, M9, M13       minor: m, m7, m9 ...     minor-major 7th: mM7
+//   half-diminished: m7(b5)      diminished: dim, dim7    augmented: aug, aug7, augM7
+//   sus: sus4, sus2, 7sus4       sixth: 6, m6, 6(9), m6(9)
+//   tensions without a 7th: add9, add11 ... (altered tensions in parentheses, e.g. (b9))
+//   tensions with a 7th: natural 9/11/13 fold into the number (9, 11, 13), the rest in parentheses: 7(b9,13)
+//   omissions: (omit3) (omit5)   slash bass: /E
 import { nameOf, type Spelled } from "./notes.ts";
 
 interface Labeled {
@@ -23,7 +23,7 @@ export function chordSuffix(tones: Labeled[]): string {
   const L = new Set(tones.map((t) => t.label));
   const has = (l: string) => L.has(l);
 
-  // パワーコード
+  // power chord
   if (L.size === 2 && has("1") && has("5")) return "5";
 
   const third = has("3") ? "M" : has("b3") ? "m" : null;
@@ -34,10 +34,10 @@ export function chordSuffix(tones: Labeled[]): string {
   const six = has("6");
 
   let quality = "";
-  let fifthShown = false; // 5度の変化を quality で表したか
+  let fifthShown = false; // whether the altered 5th is shown by the quality
   let usedSeventh = false;
 
-  // ---- 基本の性格 ----
+  // ---- basic quality ----
   if (third === "m" && fifth === "d" && seventh === "d") {
     quality = "dim7";
     fifthShown = true;
@@ -56,7 +56,7 @@ export function chordSuffix(tones: Labeled[]): string {
     quality = "m";
   }
 
-  // ---- 7th と自然テンションの吸収（9 → 11 → 13） ----
+  // ---- 7th, folding in natural tensions (9 -> 11 -> 13) ----
   const absorbed = new Set<string>();
   let num = "";
   if (seventh && !usedSeventh) {
@@ -77,22 +77,22 @@ export function chordSuffix(tones: Labeled[]): string {
     usedSeventh = true;
   }
 
-  // m7(b5) はハーフディミニッシュとして b5 をカッコに出す
+  // m7(b5): half-diminished shows b5 in parentheses
   let suffix = quality;
   if (quality === "m" && seventh === "M") suffix = "mM" + num.slice(1);
   else suffix += num;
 
-  // シックス
-  if (six && !usedSeventh) suffix += "6"; // 6(9) の 9 は下のカッコ処理で付く
+  // sixth
+  if (six && !usedSeventh) suffix += "6"; // the 9 of 6(9) is added by the parentheses step below
 
-  // サス（3度がないとき）
+  // sus (when there is no 3rd)
   let susText = "";
   if (!third) {
     if (sus4) susText = "sus4";
     else if (sus2) susText = "sus2";
   }
 
-  // ---- カッコに入るもの ----
+  // ---- what goes in parentheses ----
   const paren: string[] = [];
   const adds: string[] = [];
   if (!fifthShown) {
@@ -111,12 +111,12 @@ export function chordSuffix(tones: Labeled[]): string {
     else paren.push(t);
   }
 
-  // 省略。ドミナント11th（3度なしが慣例）と sus は omit3 を書かない
+  // omissions. Dominant 11th (no 3rd by convention) and sus don't get omit3
   const dom11 = seventh === "m" && absorbed.has("11") && !third;
   if (!third && !susText && !dom11) paren.push("omit3");
   if (!fifth) paren.push("omit5");
 
-  // 7th なしの add は「add9」のように直接つなぐ。他にカッコがあれば中に入れる
+  // a lone add without a 7th is attached directly ("add9"); with other parentheses it goes inside them
   let out = suffix + susText;
   if (adds.length && paren.length === 0 && adds.length === 1) {
     out += adds[0];

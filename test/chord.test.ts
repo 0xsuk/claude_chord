@@ -138,7 +138,7 @@ const top = (midis: number[]) => detectChords(midis)[0]?.name;
 test("detect basics", () => {
   assert.equal(top([60, 64, 67]), "C");
   assert.equal(top([48, 60, 63, 67]), "Cm");
-  assert.equal(top([43, 59, 62, 65]), "G7"); // G B D F（5度なし右手）
+  assert.equal(top([43, 59, 62, 65]), "G7"); // G B D F (right hand without the 5th)
   assert.equal(top([50, 65, 69, 72]), "Dm7");
   assert.equal(top([53, 57, 60, 62]), "F6");
   assert.ok(detectChords([53, 57, 60, 62]).some((c) => c.name === "Dm7/F"));
@@ -147,7 +147,7 @@ test("detect basics", () => {
   assert.equal(top([60, 63, 66, 70]), "Cm7(b5)");
   assert.equal(top([61, 64, 68]), "C#m");
   assert.equal(top([60, 65, 67]), "Csus4");
-  assert.equal(top([43, 59, 65, 69]), "G9"); // G B F A（5度省略）
+  assert.equal(top([43, 59, 65, 69]), "G9"); // G B F A (5th omitted)
   assert.equal(top([60]), "C");
 });
 
@@ -160,7 +160,7 @@ test("detect probabilities sum <= 1 and sorted", () => {
 });
 
 import { solfegeOf } from "../src/core/notes.ts";
-test("solfege", () => {
+test("solfege (Japanese fixed do)", () => {
   assert.equal(solfegeOf("C"), "ド");
   assert.equal(solfegeOf("F#4"), "ファ♯");
   assert.equal(solfegeOf("Ab"), "ラ♭");
@@ -216,7 +216,7 @@ test("beats parsing", () => {
   assert.equal(parseBeats("0.75"), 0.75);
   assert.equal(parseBeats("3/4"), 0.75);
   assert.equal(parseBeats("1.5"), 1.5);
-  assert.equal(parseBeats("2/3"), null); // 3連符系はなし
+  assert.equal(parseBeats("2/3"), null); // no triplet values
   assert.equal(parseBeats("0.1"), null);
   assert.equal(parseBeats("0"), null);
   assert.equal(parseBeats("17"), null);
@@ -227,33 +227,57 @@ test("beats parsing", () => {
   assert.deepEqual(splitChordBeats("C:x"), { chord: "C", beats: "x" });
 });
 
-test("単音・オクターブは入力どおりの綴りで名前を出す", async () => {
+test("single notes / octaves are named as spelled", async () => {
   const { resolvePlay } = await import("../src/core/request.ts");
   const a = resolvePlay({ input: "Ab3 Ab4" });
   assert.ok(a.ok && a.payload.title === "Ab");
-  // 1音だけ（"Ab7"）はコード名として読む（音名 Ab7 と区別できないため）
+  // a single token ("Ab7") is read as a chord name (it cannot be told apart from the note Ab7)
   const b = resolvePlay({ input: "Ab7" });
   assert.ok(b.ok && b.payload.source === "chord");
   const c = resolvePlay({ input: "A" });
   assert.ok(c.ok && c.payload.source === "chord");
 });
 
-test("進行のボイスリーディング: 前の右手から一番動かない形を選ぶ", () => {
+test("progression voice leading: pick the shape that moves least from the previous right hand", () => {
   const a = resolvePlay({ input: "A" });
   assert.ok(a.ok);
   const prevRight = a.payload.notes.filter((n) => n.hand === "R").map((n) => n.midi);
   const b = resolvePlay({ input: "Ab", prevRight });
   assert.ok(b.ok);
-  // A の右手 A3 C#4 E4 → Ab は Ab3 C4 Eb4（オクターブ跳ばない）
+  // A's right hand A3 C#4 E4 -> Ab is Ab3 C4 Eb4 (no octave jump)
   assert.deepEqual(b.payload.notes.filter((n) => n.hand === "R").map((n) => n.name), ["Ab3", "C4", "Eb4"]);
-  // 転回はしない。C → F でも右手は F から積む
+  // no inversions: C -> F still stacks the right hand from F
   const c = resolvePlay({ input: "C" });
   assert.ok(c.ok);
   const f = resolvePlay({ input: "F", prevRight: c.payload.notes.filter((n) => n.hand === "R").map((n) => n.midi) });
   assert.ok(f.ok);
   assert.equal(f.payload.notes.filter((n) => n.hand === "R")[0].label, "1");
-  // 7th は三和音にそのまま1音足す形（右手にルートを残す）
+  // a 7th just adds one note to the triad (root stays in the right hand)
   const m7 = resolvePlay({ input: "AbM7", prevRight: b.payload.notes.filter((n) => n.hand === "R").map((n) => n.midi) });
   assert.ok(m7.ok);
   assert.deepEqual(m7.payload.notes.filter((n) => n.hand === "R").map((n) => n.name), ["Ab3", "C4", "Eb4", "G4"]);
+});
+
+import { setLangResolver } from "../src/core/i18n.ts";
+import { titleOf } from "../src/core/request.ts";
+test("errors and warnings are English by default", () => {
+  const r = parseChord("Cxyz");
+  assert.ok(!r.ok && /cannot read this/.test(r.error));
+  const p = resolvePlay({ input: "C11" });
+  assert.ok(p.ok && p.payload.warnings.some((w) => /dominant 11th/.test(w.en)));
+  const q = resolvePlay({ input: "Dm7", inversion: 1 });
+  assert.ok(q.ok && titleOf(q.payload) === "Dm7 (1st inversion)");
+});
+
+test("Japanese output when the language is ja", () => {
+  setLangResolver(() => "ja");
+  try {
+    const r = parseChord("Cxyz");
+    assert.ok(!r.ok && /読めない表記/.test(r.error));
+    const p = resolvePlay({ input: "Dm7", inversion: 1 });
+    assert.ok(p.ok);
+    assert.equal(titleOf(p.payload), "Dm7（第1転回形）");
+  } finally {
+    setLangResolver(() => "en");
+  }
 });

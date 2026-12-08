@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# ChatGPT から演奏できるようにする: MCP サーバーと OpenAI 公式 tunnel-client を起動する。
+# Play from ChatGPT over MCP: start the MCP server and OpenAI's official tunnel-client.
 #
-#   scripts/tunnel.sh install   tunnel-client を GitHub の公式リリースから .run/bin に入れる（SHA256 を照合）
-#   scripts/tunnel.sh setup     プロファイルを作って doctor で確認する
-#   scripts/tunnel.sh run       Webアプリ・MCP サーバーを裏で起動し、tunnel-client を前面で動かす（Ctrl-C で止まる）
-#   scripts/tunnel.sh mcp       MCP サーバーだけ前面で起動する（ローカル確認用）
+#   scripts/tunnel.sh install   install tunnel-client from the official GitHub release into .run/bin (SHA256 checked)
+#   scripts/tunnel.sh setup     create the profile and check it with doctor
+#   scripts/tunnel.sh run       start the web app and MCP server in the background, run tunnel-client in the foreground (Ctrl-C stops)
+#   scripts/tunnel.sh mcp       run only the MCP server in the foreground (for local testing)
 #
-# 秘密情報はリポジトリに置かない。~/.config/claude-chord/tunnel.env（chmod 600）に書く:
+# Keep secrets out of the repository. Put them in ~/.config/claude-chord/tunnel.env (chmod 600):
 #   CONTROL_PLANE_TUNNEL_ID=tunnel_...
-#   CONTROL_PLANE_API_KEY=sk-...     # Runtime API key（Tunnels Read + Use）。Admin key は入れない
+#   CONTROL_PLANE_API_KEY=sk-...     # Runtime API key (Tunnels Read + Use). Never an Admin key
+#
+# Currently unused (ChatGPT Work uses `./chord remote start` instead). Bash only: written and tested on Linux
+# (install fetches the Linux build; setsid and stat -c are GNU). macOS needs tweaks; no Windows support.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,20 +26,20 @@ HEALTH_ADDR="127.0.0.1:5181"
 load_env() {
   if [ -f "$ENV_FILE" ]; then
     if [ "$(stat -c %a "$ENV_FILE")" != "600" ]; then
-      echo "注意: $ENV_FILE の権限が $(stat -c %a "$ENV_FILE")。chmod 600 にする" >&2
+      echo "Warning: $ENV_FILE has mode $(stat -c %a "$ENV_FILE"). Run chmod 600 on it" >&2
     fi
     set -a
     # shellcheck disable=SC1090
     . "$ENV_FILE"
     set +a
   fi
-  : "${CONTROL_PLANE_TUNNEL_ID:?CONTROL_PLANE_TUNNEL_ID がない（$ENV_FILE に書く）}"
-  : "${CONTROL_PLANE_API_KEY:?CONTROL_PLANE_API_KEY がない（$ENV_FILE に書く）}"
+  : "${CONTROL_PLANE_TUNNEL_ID:?CONTROL_PLANE_TUNNEL_ID is not set (put it in $ENV_FILE)}"
+  : "${CONTROL_PLANE_API_KEY:?CONTROL_PLANE_API_KEY is not set (put it in $ENV_FILE)}"
 }
 
 cmd_install() {
   local os=linux arch
-  case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64 | arm64) arch=arm64 ;; *) echo "未対応のCPU: $(uname -m)"; exit 1 ;; esac
+  case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64 | arm64) arch=arm64 ;; *) echo "Unsupported CPU: $(uname -m)"; exit 1 ;; esac
   local zip="tunnel-client-${VERSION}-${os}-${arch}.zip" tmp
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' RETURN
@@ -51,7 +54,7 @@ cmd_install() {
 cmd_setup() {
   [ -x "$BIN" ] || cmd_install
   load_env
-  # プロファイルにはトンネルIDと「キーは環境変数から読む」という参照だけが入る。キーそのものは書かない
+  # The profile only holds the tunnel ID and a reference saying "read the key from the environment". The key itself is never written.
   "$BIN" init --sample sample_mcp_remote_no_auth --profile "$PROFILE" --force \
     --tunnel-id "$CONTROL_PLANE_TUNNEL_ID" \
     --mcp-server-url "http://127.0.0.1:${MCP_PORT}/mcp" \
@@ -70,16 +73,16 @@ start_mcp() {
     echo $! > "$ROOT/.run/mcp.pid"
     for _ in $(seq 40); do mcp_alive && break; sleep 0.25; done
   fi
-  mcp_alive || { echo "MCP サーバーが起動しない。ログ: $ROOT/.run/mcp.log"; exit 1; }
-  echo "MCP サーバー: http://127.0.0.1:${MCP_PORT}/mcp"
+  mcp_alive || { echo "The MCP server did not start. Log: $ROOT/.run/mcp.log"; exit 1; }
+  echo "MCP server: http://127.0.0.1:${MCP_PORT}/mcp"
 }
 
 cmd_run() {
   [ -f "$TUNNEL_CLIENT_PROFILE_DIR/$PROFILE.yaml" ] || cmd_setup
   load_env
   start_mcp
-  echo "tunnel-client を起動する（ChatGPT から使うあいだは動かしておく。止めるのは Ctrl-C）"
-  echo "状態: http://${HEALTH_ADDR}/readyz  管理画面: http://${HEALTH_ADDR}/ui"
+  echo "Starting tunnel-client (keep it running while you use ChatGPT; Ctrl-C stops it)"
+  echo "Status: http://${HEALTH_ADDR}/readyz  Admin UI: http://${HEALTH_ADDR}/ui"
   exec "$BIN" run --profile "$PROFILE"
 }
 
@@ -88,5 +91,5 @@ case "${1:-}" in
   setup) cmd_setup ;;
   run) cmd_run ;;
   mcp) "$ROOT/chord" start >/dev/null; exec "$ROOT/node_modules/.bin/tsx" "$ROOT/src/mcp/server.ts" ;;
-  *) sed -n '2,12p' "$0"; exit 1 ;;
+  *) sed -n '2,14p' "$0"; exit 1 ;;
 esac

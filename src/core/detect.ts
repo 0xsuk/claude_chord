@@ -1,4 +1,5 @@
-// 押さえている音からコード名の候補を確率つきで推定する。
+// Guess chord-name candidates, with probabilities, from the held notes.
+import { L } from "./i18n.ts";
 import { parseChord, type Tone } from "./chord.ts";
 import { formatChordName } from "./name.ts";
 import { mod, nameOf, simplestSpelling, spellInterval, type Spelled } from "./notes.ts";
@@ -11,12 +12,12 @@ export interface Candidate {
 
 interface Template {
   suffix: string;
-  tones: Tone[]; // ルート C での構成音
+  tones: Tone[]; // chord tones with root C
   rarity: number;
   minorish: boolean;
 }
 
-// 候補にするコードの型と、珍しさ（大きいほど出にくい）
+// Chord types to consider, and rarity (higher = less likely)
 const TEMPLATE_DEFS: [string, number][] = [
   ["", 0], ["m", 0], ["5", 0.6],
   ["7", 0.05], ["maj7", 0.05], ["m7", 0.05], ["m7b5", 0.15], ["dim", 0.25], ["dim7", 0.2], ["aug", 0.3],
@@ -40,7 +41,7 @@ function getTemplates(): Template[] {
   return templates;
 }
 
-// マイナー系はシャープ（C#m, F#m, G#m）、メジャー系はフラット寄り（Db, Ab）
+// minor-ish chords lean sharp (C#m, F#m, G#m), major-ish lean flat (Db, Ab)
 const MAJOR_ROOTS = [0, -1, 0, -1, 0, 0, 1, 0, -1, 0, -1, 0];
 const MINOR_ROOTS = [0, 1, 0, -1, 0, 0, 1, 0, 1, 0, -1, 0];
 
@@ -49,7 +50,7 @@ function rootSpelling(pc: number, minorish: boolean): Spelled {
   return simplestSpelling(pc, pref < 0);
 }
 
-/** 押さえている MIDI ノート番号からコード候補を出す */
+/** Chord candidates from the held MIDI note numbers */
 export function detectChords(midis: number[], maxResults = 6): Candidate[] {
   const uniq = [...new Set(midis)].sort((a, b) => a - b);
   if (uniq.length === 0) return [];
@@ -104,7 +105,7 @@ export function detectChords(midis: number[], maxResults = 6): Candidate[] {
     }
   }
 
-  // 同名は安い方だけ残す
+  // keep only the cheapest of the same name
   const best = new Map<string, Candidate>();
   for (const c of results) {
     const prev = best.get(c.name);
@@ -119,15 +120,18 @@ export function detectChords(midis: number[], maxResults = 6): Candidate[] {
   return list.filter((c) => c.prob >= 0.02).slice(0, maxResults);
 }
 
-const INTERVAL_NAMES = [
-  "完全1度", "短2度", "長2度", "短3度", "長3度", "完全4度", "増4度/減5度", "完全5度", "短6度", "長6度", "短7度", "長7度",
+const INTERVAL_NAMES: [string, string][] = [
+  ["unison", "完全1度"], ["minor 2nd", "短2度"], ["major 2nd", "長2度"], ["minor 3rd", "短3度"], ["major 3rd", "長3度"], ["perfect 4th", "完全4度"],
+  ["tritone (aug 4th / dim 5th)", "増4度/減5度"], ["perfect 5th", "完全5度"], ["minor 6th", "短6度"], ["major 6th", "長6度"], ["minor 7th", "短7度"], ["major 7th", "長7度"],
 ];
 
-/** 2音のときの音程名 */
+/** Interval name when exactly two notes are held */
 export function intervalName(midis: number[]): string | null {
   const u = [...new Set(midis)].sort((a, b) => a - b);
   if (u.length !== 2) return null;
   const d = u[1] - u[0];
-  const base = INTERVAL_NAMES[d % 12];
-  return d >= 12 ? `${base}（+${Math.floor(d / 12)}オクターブ）` : base;
+  const [en, ja] = INTERVAL_NAMES[d % 12];
+  const base = L(en, ja);
+  const oct = Math.floor(d / 12);
+  return d >= 12 ? L(`${base} (+${oct} octave${oct > 1 ? "s" : ""})`, `${base}（+${oct}オクターブ）`) : base;
 }

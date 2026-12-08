@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,21 +12,26 @@
 </head>
 <body>
   <header class="bar">
-    <div class="brand">claude_chord</div>
+    <div class="brand-row">
+      <div class="brand">claude_chord</div>
+      <div class="lang-tabs" role="group" aria-label="Language">
+        <button type="button" data-lang="en">EN</button><button type="button" data-lang="ja">日本語</button>
+      </div>
+    </div>
     <div class="status">
-      <span id="st-server">サーバー: 接続中…</span>
-      <span id="st-midi">MIDI: 確認中…</span>
+      <span id="st-server" data-ja="サーバー: 接続中…">Server: connecting…</span>
+      <span id="st-midi" data-ja="MIDI: 確認中…">MIDI: checking…</span>
       <span class="metro">
-        <button id="metro-btn" type="button">メトロノーム</button>
-        <button id="metro-tap" type="button" title="拍に合わせて何回か押すと BPM が決まる">BPM</button><input type="number" id="metro-bpm" aria-label="BPM" class="mono" min="20" max="300" step="1" value="80">
+        <button id="metro-btn" type="button" data-ja="メトロノーム">Metronome</button>
+        <button id="metro-tap" type="button" title="Tap a few times on the beat to set the BPM" data-ja-title="拍に合わせて何回か押すと BPM が決まる">BPM</button><input type="number" id="metro-bpm" aria-label="BPM" class="mono" min="20" max="300" step="1" value="80">
         <span id="metro-dot" class="metro-dot"></span>
       </span>
       <span class="recbox">
-        <button id="rec-btn" type="button">録音</button>
+        <button id="rec-btn" type="button" data-ja="録音">Record</button>
         <span id="rec-st" class="mono"></span>
       </span>
-      <label class="toggle"><input type="checkbox" id="midi-sound"> MIDIの音も鳴らす</label>
-      <button id="audio-btn" type="button">音を出す</button>
+      <label class="toggle"><input type="checkbox" id="midi-sound"> <span data-ja="MIDIの音も鳴らす">Play MIDI input</span></label>
+      <button id="audio-btn" type="button" data-ja="音を出す">Enable sound</button>
     </div>
   </header>
 
@@ -36,56 +41,56 @@
       <main class="panes">
         <section class="pane" aria-labelledby="claude-h">
           <h2 id="claude-h" class="pane-h"><span class="swatch swatch-claude"></span>Claude</h2>
-          <div id="claude-empty" class="empty">まだ何も弾いていない</div>
+          <div id="claude-empty" class="empty" data-ja="まだ何も弾いていない">Nothing played yet</div>
           <div id="claude-body" hidden>
             <ol class="prog" id="claude-prog" hidden></ol>
             <div class="prog-ctl" id="claude-prog-ctl" hidden>
-              <button id="prog-toggle" type="button">一時停止</button>
+              <button id="prog-toggle" type="button" data-ja="一時停止">Pause</button>
               <label class="bpm">BPM <input type="range" id="bpm-range" min="20" max="300" step="1"> <span id="bpm-val" class="mono"></span></label>
               <span id="prog-info" class="prog-info"></span>
             </div>
             <div class="chord-title" id="claude-title"></div>
             <ol class="tones" id="claude-tones"></ol>
-            <div class="voiced"><span class="k">鳴らした音</span> <span id="claude-voiced" class="mono"></span></div>
+            <div class="voiced"><span class="k" data-ja="鳴らした音">Played notes</span> <span id="claude-voiced" class="mono"></span></div>
             <ul class="warnings" id="claude-warn"></ul>
             <div class="actions">
-              <button id="reveal-btn" type="button" hidden>答えを見る</button>
-              <button id="replay-btn" type="button">もう一度鳴らす <kbd>Space</kbd></button>
-              <button id="reset-btn" type="button">リセット <kbd>Esc</kbd></button>
+              <button id="reveal-btn" type="button" hidden data-ja="答えを見る">Show answer</button>
+              <button id="replay-btn" type="button"><span data-ja="もう一度鳴らす">Play again</span> <kbd>Space</kbd></button>
+              <button id="reset-btn" type="button"><span data-ja="リセット">Reset</span> <kbd>Esc</kbd></button>
             </div>
           </div>
         </section>
 
         <section class="pane" aria-labelledby="midi-h">
-          <h2 id="midi-h" class="pane-h"><span class="swatch swatch-midi"></span>MIDI入力</h2>
-          <div id="midi-empty" class="empty">鍵盤を押すと、ここにコードの候補が出る</div>
+          <h2 id="midi-h" class="pane-h"><span class="swatch swatch-midi"></span><span data-ja="MIDI入力">MIDI input</span></h2>
+          <div id="midi-empty" class="empty" data-ja="鍵盤を押すと、ここにコードの候補が出る">Press some keys to see chord candidates here</div>
           <div id="midi-body" hidden>
             <ol class="cands" id="midi-cands"></ol>
-            <div class="voiced"><span class="k">押さえている音</span> <span id="midi-held" class="mono"></span></div>
-            <div class="voiced" id="midi-interval-row" hidden><span class="k">音程</span> <span id="midi-interval"></span></div>
-            <div class="pedal" id="midi-pedal" hidden>ペダル</div>
+            <div class="voiced"><span class="k" data-ja="押さえている音">Held notes</span> <span id="midi-held" class="mono"></span></div>
+            <div class="voiced" id="midi-interval-row" hidden><span class="k" data-ja="音程">Interval</span> <span id="midi-interval"></span></div>
+            <div class="pedal" id="midi-pedal" hidden data-ja="ペダル">Pedal</div>
           </div>
         </section>
       </main>
-        <button class="edge edge-r" id="to-player" type="button" aria-label="MIDI再生へ" title="MIDI再生">&rarr;</button>
+        <button class="edge edge-r" id="to-player" type="button" aria-label="MIDI playback" data-ja-aria="MIDI再生" title="MIDI playback" data-ja-title="MIDI再生">&rarr;</button>
       </div>
 
-      <div class="view view-player" aria-label="MIDI再生">
-        <button class="edge edge-l" id="to-main" type="button" aria-label="戻る" title="戻る">&larr;</button>
+      <div class="view view-player" aria-label="MIDI playback" data-ja-aria="MIDI再生">
+        <button class="edge edge-l" id="to-main" type="button" aria-label="Back" title="Back" data-ja-title="戻る">&larr;</button>
         <div class="player">
           <div class="pl-head">
-            <span class="pl-label">MIDI再生</span>
-            <button id="pl-pick" type="button" hidden>録音を選ぶ</button>
+            <span class="pl-label" data-ja="MIDI再生">MIDI playback</span>
+            <button id="pl-pick" type="button" hidden data-ja="録音を選ぶ">Recordings</button>
             <span id="pl-title" class="mono pl-title"></span>
           </div>
           <div class="pl-ctl" id="pl-ctl" hidden>
-            <button id="pl-play" type="button" class="pl-play">再生</button>
-            <button id="pl-back" type="button">2秒戻る</button>
-            <button id="pl-fwd" type="button">2秒進む</button>
-            <input type="range" id="pl-seek" min="0" max="1000" step="1" value="0" aria-label="再生位置">
+            <button id="pl-play" type="button" class="pl-play" data-ja="再生">Play</button>
+            <button id="pl-back" type="button" data-ja="2秒戻る">Back 2s</button>
+            <button id="pl-fwd" type="button" data-ja="2秒進む">Forward 2s</button>
+            <input type="range" id="pl-seek" min="0" max="1000" step="1" value="0" aria-label="Position" data-ja-title="再生位置">
             <span id="pl-time" class="mono pl-time">0:00.0 / 0:00.0</span>
-            <label class="pl-speed">速さ <select id="pl-speed"><option value="0.5">0.5</option><option value="0.75">0.75</option><option value="1" selected>1</option></select></label>
-            <button id="pl-pedal" type="button" class="pl-pedal" aria-pressed="false" title="押すと、ペダルで伸びた分も含めた長さで表示する">ペダル</button>
+            <label class="pl-speed"><span data-ja="速さ">Speed</span> <select id="pl-speed"><option value="0.5">0.5</option><option value="0.75">0.75</option><option value="1" selected>1</option></select></label>
+            <button id="pl-pedal" type="button" class="pl-pedal" aria-pressed="false" title="Show note lengths including what the pedal sustains" data-ja-title="押すと、ペダルで伸びた分も含めた長さで表示する" data-ja="ペダル">Pedal</button>
           </div>
           <ol class="pl-list" id="pl-list"></ol>
           <div class="pl-roll" id="pl-roll" hidden><canvas id="pl-canvas"></canvas></div>
@@ -95,7 +100,7 @@
   </div>
 
   <div class="kb-wrap">
-    <div id="keyboard" class="keyboard" aria-label="鍵盤"></div>
+    <div id="keyboard" class="keyboard" aria-label="Keyboard" data-ja-aria="鍵盤"></div>
   </div>
 
   <script type="module" src="app.js"></script>

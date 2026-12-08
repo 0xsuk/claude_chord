@@ -1,4 +1,6 @@
-// ローカルサーバー。静的ファイル配信 + SSE でブラウザへコードを送る。
+// Local server: serves static files and sends chords to the browsers over SSE.
+import { L, isLang } from "../core/i18n.ts";
+import { initNodeLang, saveLang, savedLang } from "../node/lang.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { extname, join, normalize, resolve } from "node:path";
@@ -6,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { formatTake, sanitizeEvents, type Take } from "../core/take.ts";
 import { type PlayPayload, type PlayRequest, type ProgressionRequest, parseBeats, resolvePlay, splitChordBeats } from "../core/request.ts";
+
+initNodeLang();
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../../..");
 const PUBLIC = join(ROOT, "public");
@@ -35,16 +39,16 @@ const clients = new Map<string, ClientInfo>();
 let current: PlayPayload | null = null;
 let nextId = 1;
 
-// ---- 進行（コードごとに拍数を持ち、BPM に合わせて順に鳴らす） ----
-// タイミングはサーバーが持つ。ブラウザのボタンやドラッグ、CLI はここへ命令を送るだけ
+// ---- Progression (each chord has a length in beats; played in order at the BPM) ----
+// The server owns the timing. Browser buttons/drags and the CLI only send commands here.
 interface Progression {
   id: number;
   items: Omit<PlayPayload, "id">[];
   names: string[];
-  lengths: number[]; // 各コードの拍数（1/4拍刻み）
+  lengths: number[]; // beats per chord (quarter-beat steps)
   bpm: number;
   loop: boolean;
-  index: number; // 今のコード
+  index: number; // current chord
   playing: boolean;
   stepStartedAt: number;
   timer: ReturnType<typeof setTimeout> | null;
@@ -57,7 +61,7 @@ const BPM_MIN = 20;
 const BPM_MAX = 300;
 const secondsAt = (p: Progression, i: number) => (p.lengths[i] * 60) / p.bpm;
 
-// クイズ（1コード）は答えを出すまで4拍ごとに鳴らし続ける
+// A single-chord quiz replays every 4 beats until the answer is revealed
 const QUIZ_BEATS = 4;
 const QUIZ_BPM = 80;
 let quizTimer: ReturnType<typeof setInterval> | null = null;
@@ -99,25 +103,25 @@ function progressionInfo() {
 
 function startProgression(req: ProgressionRequest): { ok: true; names: string[] } | { ok: false; error: string } {
   const raw = Array.isArray(req.chords) ? req.chords.map(String).filter((c) => c.trim()) : [];
-  if (raw.length < 2) return { ok: false, error: "進行にはコードが2つ以上いる" };
+  if (raw.length < 2) return { ok: false, error: L("A progression needs at least 2 chords", "進行にはコードが2つ以上いる") };
   const defBeats = req.beats === undefined ? 2 : parseBeats(String(req.beats));
-  if (defBeats === null) return { ok: false, error: `--beats が読めない: ${req.beats}（1/4拍刻み、0.25〜16）` };
+  if (defBeats === null) return { ok: false, error: L(`Can't read --beats: ${req.beats} (quarter-beat steps, 0.25-16)`, `--beats が読めない: ${req.beats}（1/4拍刻み、0.25〜16）`) };
   const items: Omit<PlayPayload, "id">[] = [];
   const lengths: number[] = [];
-  let prevRight: number[] | undefined; // 前のコードの右手。ボイスリーディングに使う
+  let prevRight: number[] | undefined; // right hand of the previous chord, for voice leading
   for (let i = 0; i < raw.length; i++) {
     const { chord, beats } = splitChordBeats(raw[i]);
     const len = beats === undefined ? defBeats : parseBeats(beats);
-    if (len === null) return { ok: false, error: `${i + 1}個目の "${raw[i]}": 拍数は1/4拍刻みで 0.25〜16（例 :3 :1/2 :0.75）` };
+    if (len === null) return { ok: false, error: L(`Chord ${i + 1} "${raw[i]}": beats must be 0.25-16 in quarter-beat steps (e.g. :3 :1/2 :0.75)`, `${i + 1}個目の "${raw[i]}": 拍数は1/4拍刻みで 0.25〜16（例 :3 :1/2 :0.75）`) };
     const r = resolvePlay({ input: chord, voicing: req.voicing, arp: req.arp, prevRight, asNotes: req.asNotes });
-    if (!r.ok) return { ok: false, error: `${i + 1}個目の "${chord}": ${r.error}` };
+    if (!r.ok) return { ok: false, error: L(`Chord ${i + 1} "${chord}": ${r.error}`, `${i + 1}個目の "${chord}": ${r.error}`) };
     prevRight = r.payload.notes.filter((n) => n.hand === "R").map((n) => n.midi);
     items.push(r.payload);
     lengths.push(len);
   }
   let bpm = Number(req.bpm);
   if (!Number.isFinite(bpm) || bpm <= 0) {
-    // --each（秒）は既定の拍数1コードぶんの秒数として BPM に直す。どちらもなければ BPM 80
+    // --each (seconds) is the length of one chord at the default beats; turn it into a BPM. Neither given: BPM 80
     bpm = req.each ? (defBeats * 60) / Number(req.each) : 80;
   }
   bpm = Math.min(BPM_MAX, Math.max(BPM_MIN, bpm));
@@ -128,7 +132,7 @@ function startProgression(req: ProgressionRequest): { ok: true; names: string[] 
     names: items.map((it) => it.title),
     lengths,
     bpm,
-    loop: !!req.loop || !!req.quiz, // クイズはループ
+    loop: !!req.loop || !!req.quiz, // quizzes loop
     index: 0,
     playing: true,
     stepStartedAt: 0,
@@ -139,7 +143,7 @@ function startProgression(req: ProgressionRequest): { ok: true; names: string[] 
   return { ok: true, names: prog.names };
 }
 
-/** 今の index のコードを送る。sound=true なら鳴らす。再生中なら次のコードを予約する */
+/** Send the chord at the current index (sound=true plays it). While playing, schedule the next one. */
 function playStep(sound: boolean) {
   const p = prog;
   if (!p) return;
@@ -173,7 +177,7 @@ function scheduleNext(ms: number) {
     if (prog !== p || !p.playing) return;
     const last = p.index === p.items.length - 1;
     if (last && !p.loop) {
-      // 最後まで行ったら止まる。表示と四角はそのまま残す
+      // Stop at the end. The display and the boxes stay.
       p.playing = false;
       playStep(false);
       return;
@@ -183,7 +187,7 @@ function scheduleNext(ms: number) {
   }, ms);
 }
 
-/** 今のコードの残り時間を、テンポや拍数の変更に合わせて計算し直す */
+/** Recompute the time left on the current chord after a tempo or length change */
 function rescheduleCurrent() {
   const p = prog;
   if (!p || !p.playing) return;
@@ -201,7 +205,7 @@ type ProgControl =
 
 function controlProgression(c: ProgControl): { ok: true } | { ok: false; error: string } {
   const p = prog;
-  if (!p) return { ok: false, error: "進行を再生していない" };
+  if (!p) return { ok: false, error: L("No progression is playing", "進行を再生していない") };
   let action = c.action;
   if (action === "toggle") action = p.playing ? "pause" : "resume";
   const checkIndex = (v: unknown) => {
@@ -211,36 +215,36 @@ function controlProgression(c: ProgControl): { ok: true } | { ok: false; error: 
   if (action === "pause") {
     if (!p.playing) return { ok: true };
     p.playing = false;
-    playStep(false); // 音を止め、表示を「停止中」に
+    playStep(false); // stop the sound and show "paused"
   } else if (action === "resume") {
     if (p.playing) return { ok: true };
-    // 最後で止まっていたら頭から
+    // If it stopped at the end, start over
     if (!p.loop && p.index === p.items.length - 1) p.index = 0;
     p.playing = true;
     playStep(true);
   } else if (action === "jump") {
     const i = checkIndex((c as { index: number }).index);
-    if (i === null) return { ok: false, error: `番号は 1〜${p.items.length}（このコード進行は${p.items.length}コード）` };
+    if (i === null) return { ok: false, error: L(`Number must be 1-${p.items.length} (this progression has ${p.items.length} chords)`, `番号は 1〜${p.items.length}（このコード進行は${p.items.length}コード）`) };
     p.index = i;
-    // 停止中ならそのコードだけ鳴らす。再生中ならそこから進行を続ける
+    // Paused: play just that chord. Playing: continue from there.
     playStep(true);
   } else if (action === "bpm") {
     const bpm = Number((c as { bpm: number }).bpm);
-    if (!Number.isFinite(bpm)) return { ok: false, error: "bpm が数字でない" };
+    if (!Number.isFinite(bpm)) return { ok: false, error: L("bpm is not a number", "bpm が数字でない") };
     p.bpm = Math.min(BPM_MAX, Math.max(BPM_MIN, Math.round(bpm)));
     rescheduleCurrent();
     broadcast("progstate", progressionInfo());
   } else if (action === "length") {
     const cc = c as { index: number; beats: number | string };
     const i = checkIndex(cc.index);
-    if (i === null) return { ok: false, error: `番号は 1〜${p.items.length}` };
+    if (i === null) return { ok: false, error: L(`Number must be 1-${p.items.length}`, `番号は 1〜${p.items.length}`) };
     const len = parseBeats(String(cc.beats));
-    if (len === null) return { ok: false, error: "拍数は1/4拍刻みで 0.25〜16（例 3, 1/2, 0.75）" };
+    if (len === null) return { ok: false, error: L("Beats must be 0.25-16 in quarter-beat steps (e.g. 3, 1/2, 0.75)", "拍数は1/4拍刻みで 0.25〜16（例 3, 1/2, 0.75）") };
     p.lengths = p.lengths.map((x, k) => (k === i ? len : x));
     if (i === p.index) rescheduleCurrent();
     broadcast("progstate", progressionInfo());
   } else {
-    return { ok: false, error: `不明な操作: ${action}` };
+    return { ok: false, error: L(`Unknown action: ${action}`, `不明な操作: ${action}`) };
   }
   return { ok: true };
 }
@@ -252,8 +256,8 @@ function broadcast(event: string, data: unknown, except?: string) {
   for (const [id, c] of clients) if (id !== except) send(c, event, data);
 }
 
-// 押さえている MIDI の音を、ほかのブラウザ（別の端末で開いた画面）に流す。
-// 画面どうしで共有するだけ。status や CLI、ChatGPT 用の入口には出さない（MIDI の中身は Claude に渡さない）
+// Share the MIDI notes being held with the other browsers (screens open on other devices).
+// Screen-to-screen only: never exposed in status, the CLI or the ChatGPT gateway (MIDI content is not given to Claude).
 type MidiShare = { from: string; seq: number; notes: number[]; pedal: boolean };
 const midiShares = new Map<string, MidiShare>();
 function shareMidi(m: MidiShare) {
@@ -262,22 +266,22 @@ function shareMidi(m: MidiShare) {
   broadcast("midi", m, m.from);
 }
 
-// ---- メトロノーム ----
-// 鳴らすのは各ブラウザ。サーバーは「BPM いくつで鳴らしているか」だけ持って配る
+// ---- Metronome ----
+// Each browser makes the sound. The server only holds and broadcasts on/off and the BPM.
 type Metro = { on: boolean; bpm: number };
 let metro: Metro = { on: false, bpm: 80 };
 function setMetro(m: Partial<Metro>): Metro {
   const bpm = m.bpm === undefined ? metro.bpm : Number(m.bpm);
-  if (!Number.isFinite(bpm)) throw new Error("bpm が数字でない");
+  if (!Number.isFinite(bpm)) throw new Error(L("bpm is not a number", "bpm が数字でない"));
   metro = { on: m.on ?? metro.on, bpm: Math.min(BPM_MAX, Math.max(BPM_MIN, Math.round(bpm))) };
   broadcast("metro", metro);
   return metro;
 }
 
-// ---- MIDI の録音 ----
-// 録るのは各ブラウザ（Web MIDI の時刻とメトロノームのクリックを同じ時計で記録できるため）。
-// サーバーは開始と終了を配り、届いた録音のうち音が一番多いものを recordings/<id>.json に保存する。
-// 録音は Claude や ChatGPT に読ませるためのもの（ユーザーが頼んだとき）。リアルタイムの共有とは別
+// ---- MIDI recording ----
+// Each browser records (so Web MIDI timestamps and metronome clicks share one clock).
+// The server broadcasts start/stop and saves the upload with the most notes to recordings/<id>.json.
+// Recordings are for Claude or ChatGPT to read when the user asks. Separate from the live sharing above.
 const REC_MAX_SEC = 300;
 interface Recording {
   id: string;
@@ -285,7 +289,7 @@ interface Recording {
   sec: number;
   bpm: number | null;
   timer: ReturnType<typeof setTimeout>;
-  waiting: Set<string>; // まだ録音を送ってきていないブラウザ
+  waiting: Set<string>; // browsers that have not uploaded yet
   uploads: Take[];
   stopping: boolean;
   done: Promise<Take | null>;
@@ -306,9 +310,9 @@ function recInfo() {
 }
 
 function startRec(sec: number, bpm?: number): { ok: true; id: string; sec: number; bpm: number | null } | { ok: false; error: string } {
-  if (rec) return { ok: false, error: `録音中（${rec.id}）。先に止める` };
-  if (!clients.size) return { ok: false, error: "ブラウザが開いていない（MIDI はブラウザで受けるので、./chord open が要る）" };
-  if (!Number.isFinite(sec) || sec < 1 || sec > REC_MAX_SEC) return { ok: false, error: `秒数は 1〜${REC_MAX_SEC}` };
+  if (rec) return { ok: false, error: L(`Already recording (${rec.id}). Stop it first`, `録音中（${rec.id}）。先に止める`) };
+  if (!clients.size) return { ok: false, error: L("No browser is open (MIDI is received in the browser; run ./chord open)", "ブラウザが開いていない（MIDI はブラウザで受けるので、./chord open が要る）") };
+  if (!Number.isFinite(sec) || sec < 1 || sec > REC_MAX_SEC) return { ok: false, error: L(`Seconds must be 1-${REC_MAX_SEC}`, `秒数は 1〜${REC_MAX_SEC}`) };
   if (bpm !== undefined) setMetro({ on: true, bpm });
   let finish!: (t: Take | null) => void;
   const done = new Promise<Take | null>((r) => (finish = r));
@@ -329,7 +333,7 @@ function startRec(sec: number, bpm?: number): { ok: true; id: string; sec: numbe
   return { ok: true, id, sec, bpm: rec.bpm };
 }
 
-/** 録音を止め、ブラウザからの録音が届くのを待って（最大4秒）保存する */
+/** Stop recording, wait (up to 4 s) for the browsers' uploads, then save */
 async function stopRec(): Promise<Take | null> {
   const r = rec;
   if (!r) return null;
@@ -354,9 +358,9 @@ async function stopRec(): Promise<Take | null> {
 
 function acceptUpload(b: any): string | null {
   const r = rec;
-  if (!r || b.recId !== r.id) return "録音中ではない（もう保存した）";
+  if (!r || b.recId !== r.id) return L("Not recording (already saved)", "録音中ではない（もう保存した）");
   const from = String(b.id ?? "");
-  if (!r.waiting.has(from)) return "このブラウザの録音はもう届いている";
+  if (!r.waiting.has(from)) return L("This browser's recording was already received", "このブラウザの録音はもう届いている");
   r.waiting.delete(from);
   const length = Math.min(REC_MAX_SEC * 1000 + 5000, Math.max(0, Number(b.length) || 0));
   const clicks = (Array.isArray(b.clicks) ? b.clicks : [])
@@ -404,7 +408,7 @@ async function readJson(req: IncomingMessage): Promise<any> {
   let size = 0;
   for await (const ch of req) {
     size += (ch as Buffer).length;
-    if (size > 4_000_000) throw new Error("送られたデータが大きすぎる");
+    if (size > 4_000_000) throw new Error(L("Request body too large", "送られたデータが大きすぎる"));
     chunks.push(ch as Buffer);
   }
   const text = Buffer.concat(chunks).toString("utf8");
@@ -428,6 +432,7 @@ function status() {
     progression: progressionInfo(),
     metro,
     rec: recInfo(),
+    lang: savedLang(),
   };
 }
 
@@ -509,7 +514,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return json(res, r.ok ? 200 : 400, r.ok ? { ok: true, parsed: r.payload } : r);
     }
     if (req.method === "POST" && url.pathname === "/api/reveal") {
-      // クイズの答えを出す。音は鳴らし直さない
+      // Reveal the quiz answer. Does not replay the sound.
       stopQuizLoop();
       if (prog) prog.quiz = false;
       if (current) {
@@ -535,6 +540,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       shareMidi({ from, seq: Number(b.seq) || 0, notes, pedal: !!b.pedal });
       return json(res, 200, { ok: true });
     }
+    if (req.method === "POST" && url.pathname === "/api/lang") {
+      // Switch the display language. The CLI and remote replies follow it (saved to the settings file).
+      const b = await readJson(req);
+      if (!isLang(b.lang)) return json(res, 400, { ok: false, error: "lang must be en or ja" });
+      saveLang(b.lang);
+      broadcast("lang", { lang: b.lang });
+      return json(res, 200, status());
+    }
     if (req.method === "POST" && url.pathname === "/api/metro") {
       const b = await readJson(req);
       setMetro({ on: b.on === undefined ? undefined : !!b.on, bpm: b.bpm === undefined ? undefined : Number(b.bpm) });
@@ -546,13 +559,13 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return json(res, r.ok ? 200 : 400, r);
     }
     if (req.method === "POST" && url.pathname === "/api/rec/stop") {
-      if (!rec) return json(res, 400, { ok: false, error: "録音していない" });
+      if (!rec) return json(res, 400, { ok: false, error: L("Not recording", "録音していない") });
       const t = await stopRec();
       return json(res, 200, { ok: true, take: t, text: t ? formatTake(t) : null });
     }
     if (req.method === "POST" && url.pathname === "/api/rec/wait") {
-      // 録音が終わって保存されるまで待つ（CLI の ./chord rec <秒> 用）
-      if (!rec) return json(res, 400, { ok: false, error: "録音していない" });
+      // Wait until the recording ends and is saved (for the CLI's ./chord rec <sec>)
+      if (!rec) return json(res, 400, { ok: false, error: L("Not recording", "録音していない") });
       const t = await rec.done;
       return json(res, 200, { ok: true, take: t, text: t ? formatTake(t) : null });
     }
@@ -562,13 +575,13 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     }
     if (req.method === "GET" && url.pathname === "/api/rec/take") {
       const t = await loadTake(url.searchParams.get("id") || undefined);
-      if (!t) return json(res, 404, { ok: false, error: "録音がない" });
+      if (!t) return json(res, 404, { ok: false, error: L("No recordings", "録音がない") });
       return json(res, 200, { ok: true, take: t, text: formatTake(t), recording: recInfo() });
     }
     if (req.method === "GET" && url.pathname === "/api/rec/list") {
       const takes = await listTakes();
       const items = [];
-      // 画面の一覧用に、長さと音の数も付ける（新しい順）
+      // For the list on screen: add length and note count (newest first)
       for (const id of [...takes].reverse()) {
         const t = await loadTake(id);
         if (t) items.push({ id, length: t.length, notes: t.events.filter((e) => e.type === "on").length, bpm: t.bpm });
@@ -594,7 +607,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
 }
 
-// SSE の接続維持
+// Keep SSE connections alive
 setInterval(() => {
   for (const c of clients.values()) c.res.write(": ping\n\n");
 }, 15000).unref();

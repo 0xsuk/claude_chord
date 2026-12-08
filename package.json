@@ -1,16 +1,19 @@
 {
   "name": "claude-chord",
   "version": "0.1.0",
+  "description": "A piano chord teacher's screen for Claude Code: colors and plays chords, reads your MIDI keyboard, metronome, recording and playback",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "esbuild src/web/main.ts --bundle --format=esm --target=es2022 --outfile=public/app.js --sourcemap",
-    "start": "npm run build && tsx src/server/server.ts",
+    "start": "node node_modules/tsx/dist/cli.mjs src/cli/chord.ts serve",
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "samples": "bash scripts/fetch-samples.sh",
+    "samples": "node node_modules/tsx/dist/cli.mjs src/cli/chord.ts samples",
     "mcp": "bash scripts/tunnel.sh mcp",
-    "tunnel": "bash scripts/tunnel.sh run"
+    "tunnel": "bash scripts/tunnel.sh run",
+    "chord": "node node_modules/tsx/dist/cli.mjs src/cli/chord.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
@@ -22,5 +25,8 @@
     "esbuild": "0.28.2",
     "tsx": "4.23.15",
     "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

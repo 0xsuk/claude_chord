@@ -1,162 +1,218 @@
 # claude_chord
 
-ピアノのコードを、話しかけるだけで鳴らしてくれる画面。
+日本語: [README.ja.md](README.ja.md)
 
-スマホの ChatGPT（Work のライブ音声対話）に「Dm7 G7 CM7 をループで弾いて」と話すと、PC の画面の鍵盤に色がついて音が鳴る。ピアノの前に座ったまま、手を止めずに頼める。Claude Code に頼んでも同じように鳴る。
+A piano keyboard on your screen that an AI can play for you. Ask for a chord out loud, and the keys light up and sound.
 
-スマホから鳴らすには、先に PC を外から呼べるようにつないでおく必要がある（ngrok を使う。やり方は Claude Code に聞けばいい）。
+Tell ChatGPT on your phone (live voice mode) "play Dm7, G7, Cmaj7 on a loop", and the keyboard on your computer lights up and plays it. You can keep both hands on the piano while you ask. Claude Code can drive it the same way from a terminal.
 
-![コードを1つ鳴らしたところ](docs/chord.png)
+It is a small local web app. The AI only sends commands ("play this chord", "start a 10-second recording"). The keyboard drawing, the sound, and the timing all run on your computer.
 
-![進行と MIDI 入力](docs/progression.png)
+![One chord played](docs/chord.png)
 
-- 青：頼んで鳴らしたコード。進行は四角で並び、今のコードが青になる
-- 赤橙：MIDI キーボードで押さえている音と、そのコードの候補（確率つき）
+![A progression and MIDI input](docs/progression.png)
 
-クイズも出してくれる。画面は「?」になって、答えると正解か不正解かだけ返ってくる。
+- Blue: what the AI played. A progression is shown as a row of boxes, and the current chord turns blue
+- Orange-red: the notes you are holding on your MIDI keyboard, and guesses of which chord that is, with probabilities
 
-![クイズ](docs/quiz.png)
+## Features
 
-## メトロノーム
+- Play chords: `Cmaj7`, `G7(b9,13)`, `Am7/G`, or exact notes like `F3 A3 C4 E4`. Voicings: close (default), shell, spread, drop 2, drop 3, one hand, inversions, arpeggio
+- Play progressions: each chord has its own length in beats (quarter-beat steps), and box widths follow the length. Loop, pause, jump to a chord, change tempo, drag a box edge to change its length
+- Chord detection from a MIDI keyboard: play something and see the likely chord names with probabilities. Sustain pedal is taken into account. The notes you hold are shared with every open screen, so a keyboard plugged into your computer also shows up on a tablet
+- Quiz: the AI picks a chord (or a progression) and plays it with the name hidden. You answer; it tells you whether you were right, and nothing more unless you ask
 
-- 上のバーの「メトロノーム」で鳴らす・止める
-- 「BPM」ボタンを拍に合わせて何回かタップすると、そのテンポになる。横の欄に数字を直接打ってもいい
-- 話しかけて頼んでもいい（「メトロノーム 90 で」）
+![Quiz](docs/quiz.png)
 
-## 録音
+- Metronome: start/stop from the top bar. Tap the "BPM" button in time a few times to set the tempo, or type a number. Or just ask ("metronome at 90")
+- Recording: record what you play on the MIDI keyboard, including pedal changes and, if the metronome is on, the click times. The AI can read the recording. Ask "look at my last take, where was I weakest?" and it looks at timing against the beat, how evenly chords land, and pedal changes. Or ask "record 10 seconds"
+- Playback view: press the → on the right edge of the screen to switch to playback. Pick a recording and the notes fall onto the keyboard and sound as they hit the keys. Play/pause (Space), back/forward 2 seconds (← →), seek, speed 0.5 / 0.75 / 1. "Pedal" shows note lengths including what the pedal sustained (the sound does not change)
 
-- 上のバーの「録音」で、MIDI キーボードの演奏を録る。ペダルの踏み替えも残る。メトロノームを鳴らしていれば、そのクリックの時刻も一緒に残る
-- 録ったものは Claude や ChatGPT が読める。「さっきの録音見て、一番へたなところ教えて」と頼むと、拍からのずれ、和音の揃い方、ペダルの踏み替えを見て答えてくれる
-- 話しかけて頼んでもいい（「10秒録音して」）
+![MIDI playback](docs/player.png)
 
-画面の右端の → を押すと、録音の再生画面に切り替わる。録音を選ぶと、ノートが上から落ちてきて鍵盤に当たるところで音が鳴る。再生・一時停止（Space）、2秒戻る・進む（← →）、シーク、速さ（0.5 / 0.75 / 1）ができる。「ペダル」を押すと、ノートの長さをペダルで伸びた分まで含めて表示する（音は変わらない）。
+## Quick start
 
-![MIDI 再生](docs/player.png)
+Requirements:
 
-## 使い始め
-
-必要なもの
-- Linux（Ubuntu で使っている。Windows はそのままでは動かない）
-- Node.js 22
-- Google Chrome（MIDI キーボードを読むのと、最初から音を出すのに使う）
-- MIDI キーボード（USB）。なくても鳴らすだけならできる
-- ngrok。スマホから話しかけて使うときだけ
+- Node.js 22 or newer
+- Google Chrome or Microsoft Edge (for Web MIDI, and so the page can play sound without a click first)
+- A USB MIDI keyboard (optional; without one you can still have chords played to you)
+- ngrok (only to talk to it from your phone)
+- Linux, macOS or Windows (no WSL needed). See [Platform notes](#platform-notes)
 
 ```
 npm install
-npm run samples   # ピアノの音をローカルに落とす（しなければネットから読む）
-./chord open      # サーバーを起動して、専用の Chrome ウィンドウで画面を開く
+./chord samples   # optional: download the piano samples (otherwise they load from the web)
+./chord open      # start the server and open the screen in a dedicated Chrome window
 ```
 
-あとは Claude Code に「Cmaj7 弾いて」「Dm7 G7 CM7 をループで」「10秒録音して」などと頼む。Claude Code が `./chord` を叩く。何ができるかと細かい決まりは `CLAUDE.md` にある。
+On Windows, use `chord.cmd` instead of `./chord` (for example `chord.cmd open`). `npm run chord -- open` works everywhere.
 
-録音は `recordings/` に入る（git には入れない）。
+Then ask Claude Code things like "play Cmaj7", "loop Dm7 G7 Cmaj7", or "record 10 seconds". Claude Code runs `./chord` for you. `./chord --help` lists every command, and `CLAUDE.md` has the details and rules Claude Code follows.
 
-## 話しかけて鳴らす
+`./chord open` opens a separate Chrome (or Edge) app window with autoplay allowed, so sound works right away. To use a different browser binary, set `CLAUDE_CHORD_CHROME` to its path. If you open `http://localhost:5175` in a normal tab instead, click the page once to enable sound.
 
-PC で `./chord open` と `scripts/remote.sh start`（ngrok が要る）を実行して、出てきた URL を下のプロンプトの `BASE=` に入れ、ChatGPT Work に貼る。あとはライブ音声対話に切り替えて話しかけるだけ。`scripts/remote.sh prompt` を実行すれば、URL を入れたものが出る。
+## Talk to it from your phone (ChatGPT)
 
-同じリンクの末尾に `/ui/` を付けると、別の端末（スマホ、タブレット）のブラウザでもこの画面が開ける。PC は起動したままでいい。
+ChatGPT's live voice mode can run `curl` in its own container. claude_chord gives it a small HTTP entry point, exposed through ngrok, that only accepts fixed playing commands.
 
-URL にはトークンが入るので、人に見せない。
+1. Install ngrok and log in once: `ngrok config add-authtoken <your token>`. A free account has one fixed domain, so the URL stays the same across restarts
+2. On your computer, run `./chord open`, then `./chord remote start`. It prints the URL to call (`REMOTE_PLAY_URL=...`) and a link to the screen
+3. Run `./chord remote prompt`. It prints the prompt below with your URL filled in on the `BASE=` line
+4. Paste that into ChatGPT, then switch to live voice mode and talk
+
+Other commands: `./chord remote url` (print the URLs again), `./chord remote log [n]` (last n requests), `./chord remote stop` (stop the tunnel; the app keeps running).
+
+Add `/ui/` to the end of the URL to open the same screen in a browser on another device (phone, tablet). Your computer has to stay on. That device plays sound too. The first time, ngrok's free plan shows a warning page; press "Visit Site".
+
+The URL contains a secret token. Do not share it or post it anywhere.
+
+The prompt (in Japanese mode, `./chord remote prompt` uses the Japanese version in [README.ja.md](README.ja.md)):
 
 <!-- prompt:start -->
 ````
-これから、私の PC にあるピアノの Web アプリを、あなたから操作してもらう。私はピアノのコードを習っていて、あなたは先生役。このあとライブ音声対話に切り替えて、私は声で頼む。
+You are going to control a piano web app running on my computer. I am learning piano chords, and you are my teacher. After this, I will switch to live voice mode and ask you things by voice.
 
-## 仕組み
-- 私の PC で、コードを鳴らして鍵盤に色をつける Web アプリが動いている。進行は四角を並べて表示し、今のコードを青で塗る
-- その PC に操作だけを受ける入口を作って、ngrok で外に出してある
-- あなたが自分のコンテナ（ターミナル）から curl でその URL を叩くと、PC のブラウザで音が鳴り、画面が変わる
-- 鳴るのは PC のほう。あなたの側では何も鳴らない。返ってくる文字が結果の報告
-- 演奏のタイミングは PC 側が持っている。1回の演奏は curl 1回でまとめて送る。音ごとに叩かない
+## How it works
+- A web app on my computer plays chords and lights up the keys on an on-screen keyboard. A progression is shown as a row of boxes, and the current chord is colored blue
+- On that computer there is an entry point that only accepts playing commands, exposed to the internet through ngrok
+- When you call that URL with curl from your own container (terminal), the browser on my computer plays the sound and updates the screen
+- The sound comes from my computer, not from you. The text you get back is the report of what happened
+- My computer handles the timing. Send each performance in one curl call. Do not call once per note
 
 ## URL
-BASE=<scripts/remote.sh start が出した URL に置き換える>
+BASE=<replace with the URL printed by ./chord remote start>
 
-`#` やカンマを含むので、パラメータは必ず `curl -sG "$BASE/<操作>" --data-urlencode "キー=値"` で送る。
+Parameters contain `#` and commas, so always send them as `curl -sG "$BASE/<command>" --data-urlencode "key=value"`.
 
-## 操作一覧
+## Commands
 
-### 弾く（/play）
-chord・chords・notes のどれか1つを付ける。
-- コード1つ: `chord=Cmaj7`
-- 進行: `chords=Dm7,G7,CM7`。`:数字` で拍数（`CM7:3`、`Am7:1/2`。1/4拍刻みで 0.25〜16、書かなければ2拍）
-- 単音や和音を順に: `notes=C4,D4,E4,C4+E4+G4:2`（`+` で和音、書かなければ1拍。C4 = 中央のド）
+### Play (/play)
+Give exactly one of chord, chords or notes.
+- One chord: `chord=Cmaj7`
+- A progression: `chords=Dm7,G7,CM7`. Add `:number` for the length in beats (`CM7:3`, `Am7:1/2`; quarter-beat steps from 0.25 to 16; 2 beats if omitted)
+- Single notes or chords in sequence: `notes=C4,D4,E4,C4+E4+G4:2` (`+` makes a chord; 1 beat if omitted; C4 = middle C)
 
-オプション:
-- `bpm=100`：テンポ。既定は進行 80、notes 100
-- `beats=4`：拍数を書いていないコードの拍数
-- `loop=1`：ループ（stop で止まる）
-- `voicing=close|shell|spread|drop2|drop3|onehand`：省略すると close（左手ルート＋右手で構成音を全部、転回なし）。shell はルート＋3度＋7度、spread は左手ルートと5度＋右手で残り、onehand は片手で下から積む
-- `arp=1`：アルペジオ
-- `inv=1`：第1転回形（コード1つのとき）
-- `dur=6`：鳴らす秒数（コード1つのとき、既定3）
-- `quiz=1`：答えを伏せて出題（下のクイズを参照）
+Options:
+- `bpm=100`: tempo. Default 80 for progressions, 100 for notes
+- `beats=4`: length for chords that have no `:beats`
+- `loop=1`: loop (until /stop)
+- `voicing=close|shell|spread|drop2|drop3|onehand`: default close (left hand root, right hand all chord tones stacked from the root, no inversion). shell = root + 3rd + 7th; spread = left hand root and 5th, right hand the rest; onehand = one hand stacked from the bottom
+- `arp=1`: arpeggio
+- `inv=1`: first inversion (single chord only)
+- `dur=6`: seconds to sound (single chord only, default 3)
+- `quiz=1`: play with the answer hidden (see Quiz below)
 
-### 進行の操作（進行を鳴らしているとき）
-- `/pause`、`/resume`、`/toggle`：一時停止、再開、切り替え
-- `/jump?n=3`：3番目のコードへ（1から数える）
-- `/bpm?v=120`：テンポを変える
-- `/len?n=3&beats=1/2`：3番目の長さを変える
+### Controlling a progression (while one is playing)
+- `/pause`, `/resume`, `/toggle`: pause, resume, toggle
+- `/jump?n=3`: go to the 3rd chord (counting from 1)
+- `/bpm?v=120`: change the tempo
+- `/len?n=3&beats=1/2`: change the length of the 3rd chord
 
-### メトロノーム
-- `/metro?bpm=100`：メトロノームを鳴らす。`/metro?off=1` で止める
+### Metronome
+- `/metro?bpm=100`: start the metronome. `/metro?off=1` stops it
 
-### 録音
-- `/rec?sec=10`：MIDI キーボードの演奏を録音する。すぐ返る。メトロノームが鳴っていればクリックの時刻も残る（`bpm=100` を付けると、録音と一緒にメトロノームも鳴らし始める）
-- `/take`：録音の中身を読む（時刻、拍の位置、ずれ、音、強さ、長さ、ペダル）。録音中なら残り秒数が返るので、終わってから叩き直す
-- `/recstop`：途中で止めて中身を読む
+### Recording
+- `/rec?sec=10`: record my playing on the MIDI keyboard. Returns immediately. If the metronome is on, the click times are recorded too (add `bpm=100` to start the metronome together with the recording)
+- `/take`: read the recording (times, beat positions, timing offsets, notes, velocities, lengths, pedal). While still recording, it returns the seconds left; call it again when it is done
+- `/recstop`: stop early and read the recording
 
-録音を頼まれたら `/rec` を叩いて「どうぞ」と言い、秒数が過ぎたら `/take` で読む。結果は数字を読み上げず、何が早い・遅いか、ペダルのタイミング、和音の揃い方を短く話す。拍の数え方（どこを1拍目とみなすか）は推測なので、そう言う。
+When I ask you to record, call `/rec`, say "go ahead", and after the time has passed, read it with `/take`. Do not read numbers aloud. Briefly say what was early or late, how the pedal timing was, and how evenly the chord notes landed. Where beat one falls is a guess, so say so.
 
-### その他
-- `/check?chord=G7(b9,13)`：鳴らさずに解釈だけ見る（構成音、鳴らす音）
-- `/stop`：全部止めて画面を消す
-- `/status`：画面が開いているか、今何を表示・再生しているか
+### Other
+- `/check?chord=G7(b9,13)`: show how a chord is read without playing it (chord tones, notes to play)
+- `/stop`: stop everything and clear the screen
+- `/status`: whether the screen is open, and what is shown or playing now
 
-## 音声で話すとき
-- 頼まれたら、聞き返さずにすぐ curl を叩く。あいまいなときだけ短く聞く
-- 返事は短く、話し言葉で。「Dm7、G7、CM7 をループで鳴らした」くらい
-- URL、トークン、コマンド、「鳴らした音」の一覧は読み上げない
-- 音名やコード名は、日本語の読み方で聞こえても英語表記に直して送る（「シーメジャーセブン」→ CM7、「イーセブン」→ E7、「エーフラット」→ Ab、「ツーファイブワン」→ キーに合わせた IIm7 V7 IM7）
-- 聞き取りがおかしそうなコード名（存在しない表記など）は、鳴らす前に短く確認する
+## Speaking
+- When I ask for something, call curl right away without asking back. Ask briefly only when the request is unclear
+- Keep replies short and conversational, like "Played Dm7, G7, Cmaj7 on a loop."
+- Never read out the URL, the token, commands, or the list of notes played
+- Convert spoken note and chord names to letter names before sending ("C major seven" → CM7, "E seven" → E7, "A flat" → Ab, "two-five-one" → IIm7 V7 IM7 in the current key)
+- If a chord name sounds misheard (for example, a symbol that does not exist), check briefly before playing
 
-## 書き方
-- 日本語の音名は英語に直す（ド=C レ=D ミ=E ファ=F ソ=G ラ=A シ=B、♯=#、♭=b）
-- 異名同音はキーに合わせて綴る（Eb のキーなら D# ではなく Eb）
-- 使える表記: M7 maj7 △7、m min -、dim o、m7b5 ø、aug +、sus2 sus4、6 m6 69、add9、9 11 13、b9 #9 #11 b13、7(b9,13)、alt、omit3、mM7、オンコード C/E
+## Writing chords
+- Convert solfège and other spoken note names to letters (do=C re=D mi=E fa=F sol=G la=A si/ti=B; sharp=#, flat=b)
+- Spell enharmonics to fit the key (in Eb, write Eb, not D#)
+- Accepted symbols: M7 maj7 △7, m min -, dim o, m7b5 ø, aug +, sus2 sus4, 6 m6 69, add9, 9 11 13, b9 #9 #11 b13, 7(b9,13), alt, omit3, mM7, slash chords C/E
 
-## 弾くときの決まり
-- 「A」「A♭」のように音名だけ言われたら、コード（A メジャーなど）として弾く。単音で弾くのは「ラの音」「単音で」と言われたときだけ
-- 進行は、画面の1行に4コード入るのが基本。拍数が自由なら1コード2拍（4コードで8拍）にする。1コード4拍にはしない。曲のコードのように拍数に意味があるときは曲どおりでいい
-- 返事の「鳴らした音」を読んで、意図どおりか確かめる
-- 「エラー:」が返ったら、推測で別のコードを鳴らさない。表記を直すか、私に聞く
-- 「注意: WebUI が開いていない」「音声が有効になっていない」が返ったら、そのまま私に伝える
-- 著作権のある曲のメロディ、歌詞、特徴的な伴奏フレーズは弾かない・書かない。コード進行や理論の説明はいい
-- 曲のコード進行を記憶から答えるときは、うろ覚えだと言う。版によってコードが違うときは、勝手に1つ選んで鳴らさず、候補を並べて私に聞く
+## Rules for playing
+- If I say only a note name like "A" or "A flat", play it as a chord (A major, and so on). Play a single note only when I say "the note A" or "single note"
+- For progressions, the screen fits 4 chords per row. When the lengths are up to you, use 2 beats per chord (8 beats for 4 chords). Do not use 4 beats per chord. When the lengths matter, as with a song's chords, follow the song
+- Read "notes played" in the reply and check that it is what you intended
+- If the reply is an error, do not guess and play a different chord. Fix the symbol, or ask me
+- If the reply says the screen is not open or sound is not enabled, tell me as is
+- Do not play or write the melody, lyrics, or signature accompaniment riffs of copyrighted songs. Chord progressions and theory are fine
+- When you give a song's chords from memory, say that you are not sure. If versions differ, do not pick one on your own; list the candidates and ask me
 
-## クイズ
-- 出題者はあなた。何を出すかは、意図を持ってあなたが選ぶ。答えを知った状態で出す
-- 私の画面にはあなたが実行したコマンドが見える。コード名を base64 で隠して送る:
+## Quiz
+- You set the questions. Choose what to ask on purpose, and know the answer
+- I can see the commands you run. Hide the chord name with base64:
   curl -sG "$BASE/play" --data-urlencode "chord=$(echo RWI3 | base64 -d)" --data-urlencode "quiz=1"
-  進行も同じように、chords の中身を丸ごと base64 にする
-- 返事にコード名を書かない。「出した。わかったら答えて」くらいにする
-- 画面では「?」になり、鍵盤の色とドレミだけが出る。答えを出すまで、1コードは4拍ごとに鳴り続け、進行はループする
-- 私が答えたら、正解か不正解かだけ言う。解説は聞かれたときだけ
-  - 正解なら「正解。」と言って `/reveal` を叩く
-  - 不正解なら「不正解。」だけ。正解は言わず、/reveal もしない。そのまま鳴らし続ける
-  - 答えを言うのは、私が「答えは？」「わからん」と聞いたときだけ。そのとき /reveal を叩く
-- `/quiz?level=2` は、私が「ランダムで」と言ったときだけ使う（1: 三和音、2: 7th など、3: テンションまで）
-- 次の /play でクイズは終わる（quiz=1 を付ければ次の問題）
+  For a progression, base64-encode the whole chords value the same way
+- Do not write the chord name in your reply. Say something like "Here it is. Tell me when you know."
+- The screen shows "?" with only the key colors and note names on the keys. Until the answer is revealed, a single chord repeats every 4 beats and a progression loops
+- When I answer, say only whether it is right or wrong. Explain only when asked
+  - If right, say "Correct." and call `/reveal`
+  - If wrong, say only "Wrong." Do not give the answer and do not call /reveal. Keep it playing
+  - Give the answer only when I ask ("what was it?", "I give up"). Then call /reveal
+- Use `/quiz?level=2` only when I say "random" (1: triads, 2: sevenths and similar, 3: with tensions)
+- The next /play ends the quiz (add quiz=1 for the next question)
 
-## URL の扱い
-- 演奏以外の目的でこの URL を使わない
-- URL やトークンを、ファイル、コミット、PR、出力に書かない
+## The URL
+- Do not use this URL for anything other than playing
+- Do not write the URL or token into files, commits, PRs, or output
 
-## 最初にやること
-`curl -s "$BASE/status"` を叩いて、つながるか確かめる。結果を一言で伝えてから、指示を待つ。
+## First
+Call `curl -s "$BASE/status"` to check the connection. Tell me the result in one sentence, then wait for my request.
 ````
 <!-- prompt:end -->
 
-わからないことは Claude Code に聞けばいい。細かい仕様は `CLAUDE.md` にある。
+## Language
+
+English is the default. Japanese is the other option.
+
+- In the page: the EN / 日本語 tabs next to the title. The choice is remembered in the browser and also saved to `~/.config/claude-chord/settings.json`, so the CLI output and the replies to ChatGPT follow it
+- From the terminal: `./chord lang ja` or `./chord lang en` (`./chord lang` prints the current one)
+- Per process: the `CLAUDE_CHORD_LANG` environment variable (`en` or `ja`) overrides the saved setting
+
+In English the keys are labeled with letter names (C D E). In Japanese they use fixed-do solfège (ドレミ).
+
+## Platform notes
+
+- Linux, macOS and Windows (without WSL). Entry point: `./chord` on Linux and macOS, `chord.cmd` on Windows, or `npm run chord -- <args>` anywhere
+- Developed and used daily on Linux (Ubuntu). macOS and Windows have not been tried on real hardware yet. CI runs the type check, the tests, and a server start on Ubuntu, macOS and Windows
+- Use Chrome or Edge: `./chord open` looks for them (or Chromium) to get Web MIDI and sound without a click. Other browsers are untested
+- `scripts/midi-check.sh` (checks the USB MIDI device, driver, ALSA ports and permissions) is Linux-only. On macOS and Windows, check with `./chord status`: it shows the MIDI devices the browser sees and a counter of received events
+- If something does not work on your system, issues and pull requests are welcome
+
+## How it works
+
+```
+Claude Code ── ./chord ──┐
+                         ├─> local server (127.0.0.1:5175) ── SSE ──> browser (keyboard, sound, Web MIDI)
+ChatGPT ── curl ── ngrok ── remote gateway (127.0.0.1:5190) ┘
+```
+
+- The CLI and the gateway only send requests to the local server. The server parses chord names, picks the voicing, and pushes the result to every open browser over Server-Sent Events. The browser draws the keys and plays the sound with Tone.js
+- Progression timing is kept on the server, so every screen stays in step and the AI only needs one call per performance
+- Chord detection from MIDI runs in the browser and is not sent to the AI. The AI sees MIDI data only when you ask it to record
+- The remote gateway exposes only fixed operations (play, quiz, reveal, check, stop, pause, resume, toggle, jump, bpm, len, status, metro, rec, recstop, take) and the screen itself. There is no shell access and no file access
+- The code is TypeScript, run with tsx. The browser bundle is built with esbuild when the server starts
+
+## Privacy and security
+
+- Every server binds to 127.0.0.1 only. No ports are opened on your network. Outside access exists only while you run `./chord remote start`, and only through ngrok
+- Remote URLs contain a random token stored in `~/.config/claude-chord/remote-token` (permissions 600, created on first start). It is not stored in the repository, and the request log (`.run/remote.jsonl`) masks it
+- The remote gateway allows 60 requests per minute
+- Recordings are saved locally in `recordings/` and are git-ignored. They leave your computer only when you ask an AI to read one
+
+## Credits
+
+- Piano: Salamander Grand Piano by Alexander Holm, CC BY 3.0, using the MP3 version published with Tone.js (`tonejs.github.io/audio/salamander`)
+- [Tone.js](https://tonejs.github.io/) (MIT)
+- [IBM Plex](https://github.com/IBM/plex) Sans JP and Mono (SIL Open Font License)
+
+## License
+
+MIT. See [LICENSE](LICENSE).

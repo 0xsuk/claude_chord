@@ -48,6 +48,11 @@ kbd { font-family: var(--mono); font-size: 12px; margin-left: 6px; }
   padding: 12px 24px;
   border-bottom: 1.5px solid var(--line);
 }
+.brand-row { display: flex; align-items: center; gap: 14px; }
+.lang-tabs { display: inline-flex; }
+.lang-tabs button { font-size: 12px; padding: 3px 8px; }
+.lang-tabs button + button { border-left: 0; }
+.lang-tabs button.on { background: var(--fg); color: var(--bg); }
 .brand { font-family: var(--mono); font-weight: 600; font-size: 15px; }
 .status { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; font-size: 13px; }
 .status .bad { color: var(--midi); font-weight: 700; }
@@ -97,7 +102,7 @@ kbd { font-family: var(--mono); font-size: 12px; margin-left: 6px; }
   word-break: break-all;
 }
 
-/* 構成音: 枠なしで小さく横に並べる */
+/* Chord tones: small, in a row, no borders */
 .tones {
   list-style: none;
   margin: 0 0 20px;
@@ -112,7 +117,7 @@ kbd { font-family: var(--mono); font-size: 12px; margin-left: 6px; }
 .tones .s { font-size: 13px; }
 .tones .d { font-family: var(--mono); font-size: 12px; }
 
-/* 進行: コードを四角で並べ、横幅は拍数に比例。今のコードを青で塗る */
+/* Progression: chords as boxes, width proportional to beats. The current chord is filled blue */
 .prog {
   --beat-px: 56px;
   position: relative;
@@ -121,7 +126,7 @@ kbd { font-family: var(--mono); font-size: 12px; margin-left: 6px; }
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  /* 左端の線。四角の枠は box-shadow で内側に描くので幅に影響せず、境目が拍のグリッドにぴったり乗る */
+  /* Left edge line. Box borders are drawn inside with box-shadow so they don't add width and the edges sit exactly on the beat grid */
   border-left: 1.5px solid var(--fg);
 }
 .prog li {
@@ -160,7 +165,7 @@ kbd { font-family: var(--mono); font-size: 12px; margin-left: 6px; }
   margin-top: 6px;
   white-space: nowrap;
 }
-/* 下に1拍ごとの目盛り */
+/* A tick per beat along the bottom */
 .prog li::after {
   content: "";
   position: absolute;
@@ -171,7 +176,7 @@ kbd { font-family: var(--mono); font-size: 12px; margin-left: 6px; }
   background-image: repeating-linear-gradient(to right, currentColor 0 1px, transparent 1px var(--beat-px));
   pointer-events: none;
 }
-/* 右端のつまみ */
+/* Grip on the right edge */
 .prog .grip {
   position: absolute;
   top: 0;
@@ -196,19 +201,19 @@ kbd { font-family: var(--mono); font-size: 12px; margin-left: 6px; }
 .prog li.narrow .grip { width: 6px; }
 .prog li.narrow .grip::before { right: 1px; width: 2px; height: 20px; margin-top: -10px; }
 .prog li.dragging { outline: 3px solid var(--claude); outline-offset: -3px; }
-/* ドラッグ中だけ、進行全体に拍のグリッドを重ねる（細線 = 1/4拍、太線 = 1拍） */
+/* While dragging, overlay a beat grid on the whole progression (thin = 1/4 beat, thick = 1 beat) */
 .prog.resizing::before {
   content: "";
   position: absolute;
   inset: 0;
-  z-index: 0; /* 四角の後ろ。線が見えるのは四角のない右側の空きだけ */
+  z-index: 0; /* behind the boxes; the lines show only in the empty space to the right */
   pointer-events: none;
   background-image:
     repeating-linear-gradient(to right, var(--fg) 0 2px, transparent 2px var(--beat-px)),
     repeating-linear-gradient(to right, var(--claude) 0 1px, transparent 1px calc(var(--beat-px) / 4));
 }
 .prog.resizing li { cursor: ew-resize; }
-/* 四角の中は下端の目盛りだけ細かくする（文字に線をかぶせない） */
+/* Inside the boxes only the bottom ticks get finer (no lines over the text) */
 .prog.resizing li::after {
   height: 14px;
   background-image:
@@ -262,7 +267,7 @@ kbd { font-family: var(--mono); font-size: 12px; margin-left: 6px; }
   padding: 2px 8px;
 }
 
-/* 鍵盤 */
+/* Keyboard */
 .kb-wrap {
   border-top: 1.5px solid var(--line);
   padding: 16px 24px 24px;
@@ -320,11 +325,11 @@ kbd { font-family: var(--mono); font-size: 12px; margin-left: 6px; }
   .bar, .pane, .kb-wrap { padding-left: 16px; padding-right: 16px; }
   .key .lbl { display: none; }
   .key.c-label:not(.is-c)::after { display: none; }
-  .key.is-c::after { content: "ド"; font-size: 8px; }
+  .key.is-c::after { content: attr(data-c-short); font-size: 8px; } /* set from JS: "ド" in Japanese, "C" in English */
 }
 #reveal-btn { font-weight: 700; }
 
-/* ---- 画面の切り替え（右端のボタンで MIDI 再生へスライド。ヘッダーと鍵盤は動かない） ---- */
+/* ---- View switching (the right-edge button slides to MIDI playback; header and keyboard stay put) ---- */
 .stage { flex: 1; display: flex; overflow: hidden; min-height: 0; }
 .track { display: flex; width: 200%; flex: none; transition: transform 0.35s ease; }
 body.player-on .track { transform: translateX(-50%); }
@@ -362,7 +367,7 @@ body.player-on .track { transform: translateX(-50%); }
 .pl-list .empty { padding: 24px; }
 .pl-roll { flex: 1; position: relative; min-height: 160px; }
 .pl-roll canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-/* 再生画面ではノートが鍵盤の上端に落ちるよう、鍵盤の上の余白と線をなくす */
+/* On the playback view, drop the space and line above the keyboard so notes land on the top edge of the keys */
 .kb-wrap { transition: padding-top 0.35s ease; }
 body.player-on .kb-wrap { padding-top: 0; border-top-color: transparent; }
 

@@ -1,30 +1,31 @@
-// MIDI の録音（テイク）と、それを AI（Claude / ChatGPT）が読むための文字への変換。
-// 時刻はすべて録音開始からの ms。メトロノームのクリック時刻も同じ時計で持つ（同じブラウザで記録するため）
+// MIDI recordings (takes) and their conversion to text an AI (Claude / ChatGPT) can read.
+// All times are ms from the start of the recording. Metronome clicks use the same clock (recorded in the same browser)
 import { detectChords } from "./detect.ts";
+import { L } from "./i18n.ts";
 import { mod, nameWithOctave, simplestSpelling } from "./notes.ts";
 
 export type TakeEvent =
   | { t: number; type: "on"; note: number; vel: number }
   | { t: number; type: "off"; note: number }
-  | { t: number; type: "pedal"; value: number }; // CC64 の生の値（0〜127）
+  | { t: number; type: "pedal"; value: number }; // raw CC64 value (0-127)
 
 export interface Take {
   id: string; // 20261208-101530
   startedAt: string; // ISO
-  length: number; // 録音した長さ（ms）
-  bpm: number | null; // 録音開始時のメトロノーム。止まっていれば null
-  clicks: number[]; // メトロノームが鳴った時刻
+  length: number; // recorded length (ms)
+  bpm: number | null; // metronome BPM at the start; null if it was off
+  clicks: number[]; // times of metronome clicks
   events: TakeEvent[];
   devices: string[];
 }
 
-export const CHORD_WINDOW_MS = 60; // これ以内に押された音は1つの和音として扱う
+export const CHORD_WINDOW_MS = 60; // notes pressed within this window count as one chord
 
 const noteName = (m: number) => nameWithOctave(simplestSpelling(mod(m, 12), true), m);
 const sec = (ms: number) => `${(ms / 1000).toFixed(3)}s`;
 const signed = (n: number) => `${n >= 0 ? "+" : ""}${Math.round(n)}`;
 
-/** 時刻を拍の位置に直す。最初のクリックが 1。クリックの間は線形に補う（途中でテンポが変わっても合う） */
+/** Time to beat position. The first click is 1; linear between clicks (follows tempo changes) */
 export function beatAt(clicks: number[], bpm: number | null, t: number): { beat: number; beatMs: number } | null {
   if (!clicks.length) return null;
   const fallback = bpm ? 60000 / bpm : clicks.length > 1 ? clicks[1] - clicks[0] : null;
@@ -43,7 +44,7 @@ interface NoteSpan {
   note: number;
   vel: number;
   on: number;
-  off: number | null; // 離していなければ null
+  off: number | null; // null if never released
 }
 
 export function noteSpans(events: TakeEvent[]): NoteSpan[] {
@@ -67,7 +68,7 @@ export function noteSpans(events: TakeEvent[]): NoteSpan[] {
   return out;
 }
 
-/** CC64 の値の列を、踏む・離すの切り替わりだけにする（64 以上が踏んでいる） */
+/** Reduce CC64 values to down/up changes (64 or more = down) */
 export function pedalChanges(events: TakeEvent[]): { t: number; down: boolean }[] {
   const out: { t: number; down: boolean }[] = [];
   let down = false;
@@ -80,7 +81,7 @@ export function pedalChanges(events: TakeEvent[]): { t: number; down: boolean }[
   return out;
 }
 
-/** 押した時刻が CHORD_WINDOW_MS 以内の音をまとめる */
+/** Group notes whose onsets are within CHORD_WINDOW_MS */
 export function groupOnsets(spans: NoteSpan[]): NoteSpan[][] {
   const groups: NoteSpan[][] = [];
   for (const s of [...spans].sort((a, b) => a.on - b.on || a.note - b.note)) {
@@ -91,7 +92,7 @@ export function groupOnsets(spans: NoteSpan[]): NoteSpan[][] {
   return groups;
 }
 
-/** AI が読むための文字。時刻・拍・ずれ・音・強さ・長さ・ペダルを1行ずつ */
+/** Text for an AI to read: time, beat, offset, notes, velocity, length and pedal, one event per line */
 export function formatTake(take: Take): string {
   const spans = noteSpans(take.events);
   const groups = groupOnsets(spans);
@@ -115,12 +116,26 @@ export function formatTake(take: Take): string {
   };
 
   const head = [
-    `録音 ${take.id}（${(take.length / 1000).toFixed(1)}秒、MIDI: ${take.devices.length ? take.devices.join(", ") : "不明"}）`,
+    L(
+      `Recording ${take.id} (${(take.length / 1000).toFixed(1)} s, MIDI: ${take.devices.length ? take.devices.join(", ") : "unknown"})`,
+      `録音 ${take.id}（${(take.length / 1000).toFixed(1)}秒、MIDI: ${take.devices.length ? take.devices.join(", ") : "不明"}）`,
+    ),
     hasBeat
-      ? `メトロノーム: BPM ${take.bpm ?? "?"}、クリック ${take.clicks.length}回（最初 ${sec(take.clicks[0])}）。拍は最初のクリックを 1.00 として数える（2.50 = 2拍目の裏）`
-      : "メトロノーム: なし（拍とずれは出せない。時刻だけ）",
-    hasBeat ? "ずれ = 一番近い 1/4 拍からの差（+ は遅れ、- は早い）。長さ = 鍵盤を押していた長さ（拍、+ は録音の終わりまで押していた）" : "長さ = 鍵盤を押していた秒数（+ は録音の終わりまで押していた）",
-    `和音 = ${CHORD_WINDOW_MS}ms 以内に押された音。各音の数字は和音の最初の音からの遅れ（ms）`,
+      ? L(
+          `Metronome: BPM ${take.bpm ?? "?"}, ${take.clicks.length} clicks (first at ${sec(take.clicks[0])}). Beats count from the first click as 1.00 (2.50 = the "and" of beat 2)`,
+          `メトロノーム: BPM ${take.bpm ?? "?"}、クリック ${take.clicks.length}回（最初 ${sec(take.clicks[0])}）。拍は最初のクリックを 1.00 として数える（2.50 = 2拍目の裏）`,
+        )
+      : L("Metronome: off (no beats or timing offsets, only times)", "メトロノーム: なし（拍とずれは出せない。時刻だけ）"),
+    hasBeat
+      ? L(
+          "Off = difference from the nearest 1/4 beat (+ late, - early). Len = how long the key was held (beats; + means still held at the end)",
+          "ずれ = 一番近い 1/4 拍からの差（+ は遅れ、- は早い）。長さ = 鍵盤を押していた長さ（拍、+ は録音の終わりまで押していた）",
+        )
+      : L("Len = how long the key was held (seconds; + means still held at the end)", "長さ = 鍵盤を押していた秒数（+ は録音の終わりまで押していた）"),
+    L(
+      `Chord = notes pressed within ${CHORD_WINDOW_MS} ms. The per-note numbers are delays from the first note of the chord (ms)`,
+      `和音 = ${CHORD_WINDOW_MS}ms 以内に押された音。各音の数字は和音の最初の音からの遅れ（ms）`,
+    ),
     "",
   ];
 
@@ -133,33 +148,47 @@ export function formatTake(take: Take): string {
     const ns = [...g].sort((a, b) => a.note - b.note);
     let what: string;
     if (ns.length === 1) {
-      what = `単音 ${noteName(ns[0].note)}  強さ ${ns[0].vel}  長さ ${lenOf(ns[0])}`;
+      what = L(`note ${noteName(ns[0].note)}  vel ${ns[0].vel}  len ${lenOf(ns[0])}`, `単音 ${noteName(ns[0].note)}  強さ ${ns[0].vel}  長さ ${lenOf(ns[0])}`);
     } else {
       const top = detectChords(ns.map((s) => s.note))[0];
       const offs = ns.map((s) => signed(s.on - g[0].on)).join("/");
-      what =
-        `和音 ${ns.map((s) => noteName(s.note)).join(" ")}${top ? `（${top.name}）` : ""}` +
-        `  各音 ${offs}ms  強さ ${ns.map((s) => s.vel).join("/")}  長さ ${ns.map(lenOf).join("/")}`;
+      const names = ns.map((s) => noteName(s.note)).join(" ");
+      const vels = ns.map((s) => s.vel).join("/");
+      const lens = ns.map(lenOf).join("/");
+      what = L(
+        `chord ${names}${top ? ` (${top.name})` : ""}  per note ${offs}ms  vel ${vels}  len ${lens}`,
+        `和音 ${names}${top ? `（${top.name}）` : ""}  各音 ${offs}ms  強さ ${vels}  長さ ${lens}`,
+      );
     }
     rows.push({ t: g[0].on, text: `${sec(g[0].on).padEnd(9)}${p.beat.padEnd(8)}${p.dev.padEnd(8)}${what}` });
   }
   for (const c of pedals) {
     const p = pos(c.t);
-    rows.push({ t: c.t, text: `${sec(c.t).padEnd(9)}${p.beat.padEnd(8)}${p.dev.padEnd(8)}ペダル ${c.down ? "踏む" : "離す"}` });
+    rows.push({ t: c.t, text: `${sec(c.t).padEnd(9)}${p.beat.padEnd(8)}${p.dev.padEnd(8)}${c.down ? L("pedal down", "ペダル 踏む") : L("pedal up", "ペダル 離す")}` });
   }
   rows.sort((a, b) => a.t - b.t);
 
-  const body = rows.length ? [`${"時刻".padEnd(7)}${"拍".padEnd(7)}${"ずれ".padEnd(6)}内容`, ...rows.map((r) => r.text)] : ["（音もペダルも入っていない）"];
+  const header = L(`${"time".padEnd(9)}${"beat".padEnd(8)}${"off".padEnd(8)}event`, `${"時刻".padEnd(7)}${"拍".padEnd(7)}${"ずれ".padEnd(6)}内容`);
+  const body = rows.length ? [header, ...rows.map((r) => r.text)] : [L("(no notes or pedal)", "（音もペダルも入っていない）")];
   const chordsN = groups.filter((g) => g.length > 1).length;
   const tail = [
     "",
-    `まとめ: 音 ${spans.length}個（和音 ${chordsN}、単音 ${groups.length - chordsN}）、ペダル 踏む ${pedals.filter((p) => p.down).length}回` +
-      (devs.length ? `、ずれ 平均 ${signed(devs.reduce((a, b) => a + b, 0) / devs.length)}ms（絶対値の平均 ${Math.round(devs.reduce((a, b) => a + Math.abs(b), 0) / devs.length)}ms）` : ""),
+    (() => {
+      const downs = pedals.filter((p) => p.down).length;
+      const avg = devs.length ? signed(devs.reduce((a, b) => a + b, 0) / devs.length) : "";
+      const abs = devs.length ? Math.round(devs.reduce((a, b) => a + Math.abs(b), 0) / devs.length) : 0;
+      return L(
+        `Summary: ${spans.length} notes (${chordsN} chords, ${groups.length - chordsN} single notes), pedal down ${downs} times` +
+          (devs.length ? `, offset mean ${avg}ms (mean absolute ${abs}ms)` : ""),
+        `まとめ: 音 ${spans.length}個（和音 ${chordsN}、単音 ${groups.length - chordsN}）、ペダル 踏む ${downs}回` +
+          (devs.length ? `、ずれ 平均 ${avg}ms（絶対値の平均 ${abs}ms）` : ""),
+      );
+    })(),
   ];
   return [...head, ...body, ...tail].join("\n");
 }
 
-/** ブラウザから届いた録音を検めて、Take の形に揃える */
+/** Validate a recording sent by the browser and normalize it to Take events */
 export function sanitizeEvents(raw: unknown, maxT: number): TakeEvent[] {
   if (!Array.isArray(raw)) return [];
   const out: TakeEvent[] = [];

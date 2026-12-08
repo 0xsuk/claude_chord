@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      # Smoke test: start the server in the background, check it answers, parse a chord, stop it
+      - run: npm run chord -- start
+      - run: npm run chord -- status
+      - run: npm run chord -- --dry "G7(b9,13)"
+      - run: npm run chord -- "Cmaj7"
+      - run: npm run chord -- stop
+      - name: Windows entry point
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: chord.cmd --dry "Dm7"

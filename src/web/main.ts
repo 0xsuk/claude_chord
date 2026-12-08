@@ -1,14 +1,54 @@
-// ブラウザ側。SSE でコードを受けて鍵盤表示と再生、Web MIDI でコード推定。
+// Browser side. Receives chords over SSE to show on the keyboard and play; guesses chords from Web MIDI.
 import * as Tone from "tone";
 import { detectChords, intervalName } from "../core/detect.ts";
 import { parseChord } from "../core/chord.ts";
 import { MIDI_MAX, MIDI_MIN, mod, nameOf, nameWithOctave, pcOf, simplestSpelling, solfegeOf, type Spelled } from "../core/notes.ts";
-import type { PlayPayload } from "../core/request.ts";
+import { getLang, isLang, L, type Lang, setLangResolver, tr } from "../core/i18n.ts";
+import { type PlayPayload, titleOf } from "../core/request.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+// ---------- Language (English by default; the choice is kept in localStorage) ----------
+const uiLang: Lang = (() => {
+  try {
+    const v = localStorage.getItem("lang");
+    if (isLang(v)) return v;
+  } catch {}
+  return "en";
+})();
+setLangResolver(() => uiLang);
+
+/** Put index.html text in the chosen language. English is in the HTML; Japanese is in data-ja (data-ja-title for titles) */
+function applyStaticLang() {
+  document.documentElement.lang = uiLang;
+  if (uiLang !== "ja") return;
+  for (const el of document.querySelectorAll<HTMLElement>("[data-ja]")) el.textContent = el.dataset.ja!;
+  for (const el of document.querySelectorAll<HTMLElement>("[data-ja-aria]")) el.setAttribute("aria-label", el.dataset.jaAria!);
+  for (const el of document.querySelectorAll<HTMLElement>("[data-ja-title]")) {
+    el.title = el.dataset.jaTitle!;
+    el.setAttribute("aria-label", el.dataset.jaTitle!);
+  }
+}
+
+function initLangTabs() {
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".lang-tabs button")) {
+    b.classList.toggle("on", b.dataset.lang === uiLang);
+    b.setAttribute("aria-pressed", String(b.dataset.lang === uiLang));
+    b.addEventListener("click", async () => {
+      const lang = b.dataset.lang;
+      if (!isLang(lang) || lang === uiLang) return;
+      try {
+        localStorage.setItem("lang", lang);
+      } catch {}
+      // Make CLI and remote replies use the same language
+      await fetch("api/lang", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ lang }) }).catch(() => {});
+      location.reload();
+    });
+  }
+}
 const clientId = Math.random().toString(36).slice(2);
 
-// ---------- 鍵盤 ----------
+// ---------- Keyboard ----------
 const keyboard = $("keyboard");
 const keyEls = new Map<number, HTMLDivElement>();
 const BLACK = new Set([1, 3, 6, 8, 10]);
@@ -28,14 +68,16 @@ function buildKeyboard() {
     } else {
       el.style.left = `${wi * w}%`;
       el.style.width = `calc(${w}% + 1px)`;
-      // 白鍵の下にドレミ、Cにはオクターブも
-      const sol = solfegeOf(nameOf(simplestSpelling(mod(m, 12), false)));
+      // Label under each white key (solfège in Japanese, letter in English); C keys also get the octave
+      const sol = noteLabel(nameOf(simplestSpelling(mod(m, 12), false)));
       el.classList.add("c-label");
       if (mod(m, 12) === 0) {
+        const oct = `C${Math.floor(m / 12) - 1}`;
         el.classList.add("is-c");
-        el.dataset.c = `${sol}\nC${Math.floor(m / 12) - 1}`;
+        el.dataset.c = L(oct, `${sol}\n${oct}`);
         el.dataset.cFull = el.dataset.c;
-        el.dataset.cSol = sol;
+        el.dataset.cSol = sol; // without the octave (quiz)
+        el.dataset.cShort = sol; // narrow screens
       } else {
         el.dataset.c = sol;
       }
@@ -51,26 +93,27 @@ function buildKeyboard() {
 }
 
 let claudeNotes = new Map<number, { name: string; label: string }>();
-let quizMode = false; // クイズ中は鍵盤の英語音名（ABC）と度数を出さない。ドレミは出す
+let quizMode = false; // During a quiz, hide degrees and octaves on the keys; show only plain note labels (solfège / letters)
 let midiHeld = new Set<number>();
-let playHeld = new Set<number>(); // MIDI 再生で今押さえている音
+let playHeld = new Set<number>(); // Notes held right now in MIDI playback
 
 function paintKeys() {
   for (const [m, el] of keyEls) {
-    const c = playerOn ? undefined : claudeNotes.get(m); // MIDI 再生の画面では Claude の色を出さない
+    const c = playerOn ? undefined : claudeNotes.get(m); // Don't show Claude's colors on the MIDI playback view
     el.classList.toggle("claude", !!c);
     el.classList.toggle("midi", midiHeld.has(m) || playHeld.has(m));
     const lbl = el.querySelector(".lbl") as HTMLSpanElement;
-    // C の鍵盤のオクターブ表記（C4 など）もクイズ中は隠す
+    // Also hide the octave on C keys (C4 etc.) during a quiz
     if (el.dataset.cFull) el.dataset.c = quizMode ? el.dataset.cSol : el.dataset.cFull;
     if (c) {
       const n = c.name.replace(/-?\d+$/, "");
-      // 白鍵は下にドレミが常に出ているので、黒鍵だけドレミも書く
+      // White keys always show their label underneath, so only black keys get it here
       const black = el.classList.contains("black");
       if (quizMode) {
-        lbl.innerHTML = black ? solfegeOf(n) : "";
+        lbl.innerHTML = black ? esc(noteLabel(n)) : "";
       } else {
-        const sol = black ? `<br>${solfegeOf(n)}` : "";
+        // In Japanese the letter and the solfège; in English the letter alone (the label would repeat it)
+        const sol = black && getLang() === "ja" ? `<br>${solfegeOf(n)}` : "";
         lbl.innerHTML = `${esc(pretty(n))}${sol}${c.label ? `<br>${esc(pretty(c.label))}` : ""}`;
       }
     } else {
@@ -79,7 +122,7 @@ function paintKeys() {
   }
 }
 
-// ---------- 音 ----------
+// ---------- Sound ----------
 let sampler: Tone.Sampler | null = null;
 let samplerLoaded = false;
 
@@ -125,13 +168,13 @@ async function unlockAudio() {
 function updateAudioUi() {
   const btn = $<HTMLButtonElement>("audio-btn");
   if (audioReady()) {
-    btn.textContent = "音: ON";
+    btn.textContent = L("Sound: ON", "音: ON");
     btn.classList.remove("need");
   } else if (!samplerLoaded) {
-    btn.textContent = "音源を読み込み中…";
+    btn.textContent = L("Loading piano samples…", "音源を読み込み中…");
     btn.classList.add("need");
   } else {
-    btn.textContent = "音を出す";
+    btn.textContent = L("Enable sound", "音を出す");
     btn.classList.add("need");
   }
   reportStatus();
@@ -150,7 +193,7 @@ function playChord(p: PlayPayload) {
   });
 }
 
-// ---------- Claude 表示 ----------
+// ---------- Claude pane ----------
 let current: PlayPayload | null = null;
 
 function renderClaude() {
@@ -169,8 +212,8 @@ function renderClaude() {
   if (current) {
     const seq = current.sequence;
     if (seq && seq.length > 1) {
-      // 進行: 並びは同じ進行のあいだ作り直さず、今のコードの色だけ変える
-      progEl.hidden = false; // 幅を測るので先に表示してから描く
+      // Progression: keep the boxes while it's the same progression; only recolor the current chord
+      progEl.hidden = false; // show first, since drawing measures widths
       renderProgBoxes();
       renderProgCtl();
       ctlEl.hidden = false;
@@ -181,22 +224,23 @@ function renderClaude() {
       ctlEl.hidden = true;
       replayBtn.hidden = false;
       titleEl.hidden = false;
-      titleEl.textContent = quiz ? "?" : pretty(current.title);
+      titleEl.textContent = quiz ? "?" : pretty(titleOf(current));
     }
-    // クイズ中はコード名がわかるもの（構成音の度数、注意書き、鍵盤の度数）を出さない。鳴らした音と鍵盤の色は出す
+    // During a quiz, hide anything that gives the chord away (tone degrees, warnings, degrees on keys). Played notes and key colors stay
+    const ja = getLang() === "ja";
     $("claude-tones").innerHTML = current.source === "chord" && !quiz
-      ? current.tones.map((t) => `<li><span class="n">${esc(pretty(t.name))}</span><span class="s">${solfegeOf(t.name)}</span><span class="d">${esc(pretty(t.label))}</span></li>`).join("")
+      ? current.tones.map((t) => `<li><span class="n">${esc(pretty(t.name))}</span>${ja ? `<span class="s">${solfegeOf(t.name)}</span>` : ""}<span class="d">${esc(pretty(t.label))}</span></li>`).join("")
       : "";
     $("claude-voiced").textContent = current.notes
-      .map((n) => (quiz ? solfegeOf(n.name) : `${pretty(n.name)}(${solfegeOf(n.name)})`))
+      .map((n) => (quiz ? noteLabel(n.name) : ja ? `${pretty(n.name)}(${solfegeOf(n.name)})` : pretty(n.name)))
       .join("  ");
-    $("claude-warn").innerHTML = quiz ? "" : current.warnings.map((w) => `<li>${esc(w)}</li>`).join("");
+    $("claude-warn").innerHTML = quiz ? "" : current.warnings.map((w) => `<li>${esc(tr(w))}</li>`).join("");
     for (const n of current.notes) claudeNotes.set(n.midi, { name: n.name, label: n.label === "bass" || quiz ? "" : n.label });
   }
   paintKeys();
 }
 
-// ---------- 進行の操作（タイミングはサーバーが持つので、命令を送るだけ） ----------
+// ---------- Progression controls (the server owns the timing; we only send commands) ----------
 let bpmDragging = false;
 
 function progControl(body: Record<string, unknown>) {
@@ -210,18 +254,21 @@ function progControl(body: Record<string, unknown>) {
 function renderProgCtl() {
   if (!current?.sequence) return;
   const playing = current.playing !== false;
-  $("prog-toggle").textContent = playing ? "■ 一時停止" : "▶ 再生";
+  $("prog-toggle").textContent = playing ? L("■ Pause", "■ 一時停止") : L("▶ Play", "▶ 再生");
   const bpm = Math.round(current.bpm ?? 80);
   const range = $<HTMLInputElement>("bpm-range");
   if (!bpmDragging) range.value = String(bpm);
   $("bpm-val").textContent = bpmDragging ? range.value : String(bpm);
   const lengths = current.lengths ?? current.sequence.map(() => 2);
   const total = lengths.reduce((a, b) => a + b, 0);
-  $("prog-info").textContent =
-    `${current.sequence.length}コード・全部で${fmtBeats(total)}拍・${current.loop ? "ループ" : "1回"}・${playing ? "再生中" : "停止中"}・右端をドラッグで長さを変える`;
+  const n = current.sequence.length;
+  $("prog-info").textContent = L(
+    `${n} chords · ${fmtBeats(total)} beats total · ${current.loop ? "loop" : "once"} · ${playing ? "playing" : "paused"} · drag a right edge to change length`,
+    `${n}コード・全部で${fmtBeats(total)}拍・${current.loop ? "ループ" : "1回"}・${playing ? "再生中" : "停止中"}・右端をドラッグで長さを変える`,
+  );
 }
 
-/** 拍数を表示用に（0.5 → ½、1.75 → 1¾） */
+/** Beats for display (0.5 → ½, 1.75 → 1¾) */
 function fmtBeats(b: number): string {
   const whole = Math.floor(b);
   const q = Math.round((b - whole) * 4);
@@ -229,7 +276,12 @@ function fmtBeats(b: number): string {
   return whole === 0 ? frac : `${whole}${frac}`;
 }
 
-/** 1拍あたりの横幅（px）。CSS の --beat-px から読む */
+/** Beats with the unit ("2 beats" / "2拍") */
+function beatsLabel(b: number): string {
+  return L(`${fmtBeats(b)} ${b === 1 ? "beat" : "beats"}`, `${fmtBeats(b)}拍`);
+}
+
+/** Width of one beat in px, read from the CSS --beat-px */
 function beatPx(): number {
   const v = parseFloat(getComputedStyle($("claude-prog")).getPropertyValue("--beat-px"));
   return Number.isFinite(v) && v > 0 ? v : 56;
@@ -237,7 +289,7 @@ function beatPx(): number {
 
 let renderedProgKey = "";
 
-/** 進行の四角を描く。横幅は拍数に比例。並びと拍数が変わったときだけ作り直す */
+/** Draw the progression boxes. Width is proportional to beats. Rebuilt only when the chords or lengths change */
 function renderProgBoxes() {
   if (!current?.sequence) return;
   const progEl = $("claude-prog");
@@ -250,9 +302,9 @@ function renderProgBoxes() {
     progEl.innerHTML = seq
       .map(
         (n, i) =>
-          `<li data-i="${i}" style="width:${lengths[i] * px}px" title="${quiz ? "?" : esc(pretty(n))}（${fmtBeats(lengths[i])}拍）クリックでこのコードへ">` +
-          `<span class="cn">${quiz ? "?" : esc(pretty(n))}</span><span class="len">${fmtBeats(lengths[i])}拍</span>` +
-          `<span class="grip" title="ドラッグで長さを変える"></span></li>`,
+          `<li data-i="${i}" data-beats="${lengths[i]}" style="width:${lengths[i] * px}px" title="${esc(boxTitle(quiz ? "?" : pretty(n), lengths[i]))}">` +
+          `<span class="cn">${quiz ? "?" : esc(pretty(n))}</span><span class="len">${beatsLabel(lengths[i])}</span>` +
+          `<span class="grip" title="${esc(L("Drag to change length", "ドラッグで長さを変える"))}"></span></li>`,
       )
       .join("");
     renderedProgKey = key;
@@ -261,17 +313,28 @@ function renderProgBoxes() {
   [...progEl.children].forEach((li, i) => li.classList.toggle("now", i === current!.index));
 }
 
-/** 四角の幅に合わせてコード名の文字を小さくする。それでも入らなければ縦書き */
+function boxTitle(name: string, beats: number): string {
+  return L(`${name} (${beatsLabel(beats)}) — click to go to this chord`, `${name}（${beatsLabel(beats)}）クリックでこのコードへ`);
+}
+
+/** Shrink the chord name to fit the box width; if it still doesn't fit, set it vertically */
 function fitChordName(li: HTMLElement) {
   if (li.clientWidth === 0) {
-    // まだ表示されていない。表示されてから測り直す
+    // Not shown yet. Measure again once it is
     requestAnimationFrame(() => li.isConnected && li.clientWidth > 0 && fitChordName(li));
     return;
   }
   const cn = li.querySelector(".cn") as HTMLElement;
   cn.classList.remove("vert");
-  // 細い四角は拍数の文字を隠してつまみを細くする（拍数はホバーのツールチップに出る）
+  // Narrow boxes hide the beat count and thin the grip (the count is in the hover tooltip)
   li.classList.toggle("narrow", li.clientWidth < 44);
+  // If the beat count with its unit doesn't fit, show just the number
+  const len = li.querySelector(".len") as HTMLElement | null;
+  if (len && li.dataset.beats) {
+    const b = Number(li.dataset.beats);
+    len.textContent = beatsLabel(b);
+    if (len.scrollWidth > li.clientWidth - 18) len.textContent = fmtBeats(b);
+  }
   const avail = li.clientWidth - 8;
   let size = 40;
   cn.style.fontSize = `${size}px`;
@@ -285,7 +348,7 @@ function fitChordName(li: HTMLElement) {
   }
 }
 
-// 右端ドラッグで長さを変える
+// Drag the right edge to change the length
 let lengthDrag: { li: HTMLElement; index: number; left: number; beats: number; moved: boolean } | null = null;
 let suppressClick = false;
 
@@ -312,7 +375,7 @@ function initProgControls() {
       lengthDrag.beats = beats;
       lengthDrag.moved = true;
       lengthDrag.li.style.width = `${beats * px}px`;
-      (lengthDrag.li.querySelector(".len") as HTMLElement).textContent = `${fmtBeats(beats)}拍`;
+      lengthDrag.li.dataset.beats = String(beats);
       fitChordName(lengthDrag.li);
     }
   });
@@ -355,16 +418,22 @@ function initProgControls() {
   });
 }
 
-/** 表示用に b / # を ♭ / ♯ にする。コード名の語彙（dim, aug, sus, add, omit, M, m）に小文字 b は出てこないので安全 */
+/** Turn b / # into ♭ / ♯ for display. Safe because no chord-name word (dim, aug, sus, add, omit, M, m) contains a lowercase b */
 function pretty(s: string) {
   return s.replace(/b/g, "♭").replace(/#/g, "♯");
+}
+
+/** Note label without octave: fixed-do solfège (ドレミ) in Japanese, letter name (C, F♯) in English */
+function noteLabel(name: string): string {
+  const n = name.replace(/-?\d+$/, "");
+  return L(pretty(n), solfegeOf(n));
 }
 
 function esc(s: string) {
   return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 }
 
-/** Claudeが鳴らした音を止めて表示を消す。サーバー側も消すので他のタブや ./chord status にも反映される */
+/** Stop what Claude played and clear the pane. Also clears it on the server, so other tabs and ./chord status follow */
 function resetClaude() {
   sampler?.releaseAll();
   current = null;
@@ -372,17 +441,17 @@ function resetClaude() {
   fetch("api/clear", { method: "POST" }).catch(() => {});
 }
 
-// ---------- サーバー接続 ----------
+// ---------- Server connection ----------
 function connect() {
   const es = new EventSource(`events?id=${clientId}`);
   const st = $("st-server");
   es.onopen = () => {
-    st.textContent = "サーバー: 接続";
+    st.textContent = L("Server: connected", "サーバー: 接続");
     st.classList.remove("bad");
     reportStatus(true);
   };
   es.onerror = () => {
-    st.textContent = "サーバー: 切断（再接続中）";
+    st.textContent = L("Server: disconnected (reconnecting)", "サーバー: 切断（再接続中）");
     st.classList.add("bad");
   };
   es.addEventListener("chord", (ev) => {
@@ -426,7 +495,7 @@ let pedal = false;
 let midiSound = false;
 let renderQueued = false;
 
-// ほかの端末の画面で押さえている音（サーバー経由で届く）。音は鳴らさず、表示と推定だけに使う
+// Notes held on other devices' screens (relayed by the server). Not played; used only for display and detection
 const remoteMidi = new Map<string, { seq: number; notes: number[]; pedal: boolean }>();
 
 function localHeld(): Set<number> {
@@ -443,7 +512,7 @@ function anyPedal(): boolean {
   return pedal || [...remoteMidi.values()].some((r) => r.pedal);
 }
 
-// 自分の押さえている音が変わったら、ほかの画面に送る
+// When our held notes change, send them to the other screens
 let lastShared = "";
 let shareSeq = 0;
 function shareLocalMidi() {
@@ -457,7 +526,7 @@ function shareLocalMidi() {
 
 function onRemoteMidi(d: { from: string; seq: number; notes: number[]; pedal: boolean }) {
   const prev = remoteMidi.get(d.from);
-  if (prev && d.seq < prev.seq) return; // 追い越して届いた古い状態は捨てる
+  if (prev && d.seq < prev.seq) return; // drop an older state that arrived out of order
   if (d.notes.length || d.pedal) remoteMidi.set(d.from, { seq: d.seq, notes: d.notes, pedal: d.pedal });
   else remoteMidi.delete(d.from);
   queueMidiRender();
@@ -488,7 +557,7 @@ function renderMidi() {
         return `<li><div class="row"><span class="name" style="${size}">${esc(pretty(c.name))}</span><span class="pct">${Math.round(c.prob * 100)}%</span></div><div class="barline" style="width:${Math.max(2, c.prob * 100)}%"></div></li>`;
       })
       .join("");
-    // いちばん確率の高いコードに合わせて綴る（Cm7 なら D# ではなく Eb）
+    // Spell notes to match the most likely chord (Eb, not D#, for Cm7)
     const spell = new Map<number, Spelled>();
     const top = cands[0] ? parseChord(cands[0].name) : null;
     if (top?.ok) {
@@ -499,7 +568,7 @@ function renderMidi() {
       .map((m) => {
         const sp = spell.get(mod(m, 12)) ?? simplestSpelling(mod(m, 12), true);
         const n = nameWithOctave(sp, m);
-        return `${pretty(n)}(${solfegeOf(n)})`;
+        return L(pretty(n), `${pretty(n)}(${solfegeOf(n)})`);
       })
       .join("  ");
     const iv = intervalName(notes);
@@ -549,7 +618,7 @@ function onMidiMessage(e: MIDIMessageEvent) {
 async function initMidi() {
   const st = $("st-midi");
   if (!("requestMIDIAccess" in navigator)) {
-    st.textContent = "MIDI: このブラウザは非対応（Chrome / Edge を使う）";
+    st.textContent = L("MIDI: not supported in this browser (use Chrome or Edge)", "MIDI: このブラウザは非対応（Chrome / Edge を使う）");
     st.classList.add("bad");
     return;
   }
@@ -563,7 +632,7 @@ async function initMidi() {
         st.textContent = `MIDI: ${midiInputNames.join(", ")}`;
         st.classList.remove("bad");
       } else {
-        st.textContent = "MIDI: デバイスなし";
+        st.textContent = L("MIDI: no devices", "MIDI: デバイスなし");
         st.classList.remove("bad");
       }
       reportStatus();
@@ -571,20 +640,20 @@ async function initMidi() {
     access.onstatechange = bind;
     bind();
   } catch (e) {
-    st.textContent = "MIDI: 許可されなかった（アドレスバーのサイト設定で MIDI を許可）";
+    st.textContent = L("MIDI: blocked (allow MIDI in the site settings in the address bar)", "MIDI: 許可されなかった（アドレスバーのサイト設定で MIDI を許可）");
     st.classList.add("bad");
   }
 }
 
-// ---------- メトロノーム ----------
-// 鳴らすタイミングは performance.now() の時計で決め、AudioContext の時刻に直して予約する。
-// 同じ時計で MIDI の時刻も取るので、録音にクリックとの関係がそのまま残る。音が出ない状態でも刻みは進める
+// ---------- Metronome ----------
+// Clicks are timed on the performance.now() clock and converted to AudioContext time for scheduling.
+// MIDI timestamps use the same clock, so recordings keep their relation to the clicks. Ticks advance even when sound is off
 let metroOn = false;
 let metroBpm = 80;
-let metroT0 = 0; // 0拍目の時刻（performance.now）
-let metroK = 0; // 次に予約する拍
+let metroT0 = 0; // time of beat 0 (performance.now)
+let metroK = 0; // next beat to schedule
 let clickSynth: Tone.Synth | null = null;
-const recentClicks: number[] = []; // 予約済みのクリック（録音を始めた瞬間に、もう予約してあった分を拾うため）
+const recentClicks: number[] = []; // scheduled clicks (so a recording that starts now picks up ones already scheduled)
 const METRO_AHEAD_MS = 200;
 
 function perfToCtx(perfT: number): number {
@@ -625,7 +694,7 @@ function onMetro(m: { on: boolean; bpm: number }) {
     metroT0 = performance.now() + 100;
     metroK = 0;
   } else if (m.on && was && m.bpm !== metroBpm) {
-    // 予約済みの最後の拍の次から新しいテンポで
+    // New tempo starts from the beat after the last scheduled one
     const last = metroT0 + (metroK - 1) * (60000 / metroBpm);
     metroT0 = last + 60000 / m.bpm;
     metroK = 0;
@@ -651,7 +720,7 @@ function initMetro() {
     const v = Number($<HTMLInputElement>("metro-bpm").value);
     if (v >= 20 && v <= 300) void postJson("api/metro", { bpm: v }).catch(() => {});
   });
-  // タップテンポ。2秒以上あいたら数え直す。直近の最大6回の間隔の平均で決める
+  // Tap tempo. Starts over after a gap of 2s or more. Uses the mean interval of the last 6 taps at most
   const taps: number[] = [];
   const tapBtn = $("metro-tap");
   tapBtn.addEventListener("pointerdown", (e) => {
@@ -663,12 +732,12 @@ function initMetro() {
     tapBtn.classList.add("on");
     setTimeout(() => tapBtn.classList.remove("on"), 90);
     if (taps.length < 2) {
-      tapBtn.textContent = "タップ…";
+      tapBtn.textContent = L("Tap…", "タップ…");
       return;
     }
     const bpm = Math.round(60000 / ((taps[taps.length - 1] - taps[0]) / (taps.length - 1)));
     if (bpm < 20 || bpm > 300) return;
-    tapBtn.textContent = `BPM（${taps.length}回）`;
+    tapBtn.textContent = L(`BPM (${taps.length} taps)`, `BPM（${taps.length}回）`);
     $<HTMLInputElement>("metro-bpm").value = String(bpm);
     void postJson("api/metro", { bpm }).catch(() => {});
   });
@@ -681,8 +750,8 @@ function initMetro() {
   setInterval(metroTick, 25);
 }
 
-// ---------- MIDI の録音 ----------
-// サーバーから開始と終了が届く。録ったものは終了時にまとめて送る（Claude / ChatGPT が読む）
+// ---------- MIDI recording ----------
+// Start and stop come from the server. The take is uploaded in one go when it stops (Claude / ChatGPT read it)
 type RecEvent = { t: number; type: "on"; note: number; vel: number } | { t: number; type: "off"; note: number } | { t: number; type: "pedal"; value: number };
 let recCur: { id: string; t0: number; sec: number; events: RecEvent[]; clicks: number[] } | null = null;
 let recTimer: ReturnType<typeof setInterval> | null = null;
@@ -699,8 +768,11 @@ function renderRec(text?: string) {
   const btn = $("rec-btn");
   const st = $("rec-st");
   btn.classList.toggle("rec", !!recCur);
-  btn.textContent = recCur ? "録音を止める" : "録音";
-  if (recCur) st.textContent = `録音中 ${Math.floor((performance.now() - recCur.t0) / 1000)}/${recCur.sec}秒`;
+  btn.textContent = recCur ? L("Stop recording", "録音を止める") : L("Record", "録音");
+  if (recCur) {
+    const sec = Math.floor((performance.now() - recCur.t0) / 1000);
+    st.textContent = L(`Recording ${sec}/${recCur.sec}s`, `録音中 ${sec}/${recCur.sec}秒`);
+  }
   else if (text !== undefined) st.textContent = text;
 }
 
@@ -726,9 +798,9 @@ function onRec(m: { action: string; id: string; sec?: number; notes?: number }) 
       events: r.events,
       devices: midiInputNames,
     }).catch(() => {});
-    renderRec("保存中…");
+    renderRec(L("Saving…", "保存中…"));
   } else if (m.action === "saved") {
-    renderRec(m.notes ? `保存した（音 ${m.notes}個）` : "保存した（音なし）");
+    renderRec(m.notes ? L(`Saved (${m.notes} notes)`, `保存した（音 ${m.notes}個）`) : L("Saved (no notes)", "保存した（音なし）"));
     if (playerOn && !pl) void loadRecList();
   }
 }
@@ -740,17 +812,17 @@ function initRec() {
   });
 }
 
-// ---------- MIDI 再生（録音を、上から落ちてくるノートで見せて鳴らす） ----------
-type Span = { note: number; vel: number; on: number; off: number; offPedal: number }; // offPedal: ペダルで伸びた分も含めた終わり
-let showPedalLength = false; // 「ペダル」ボタン。押すとペダルありの長さで表示する（音は同じ）
+// ---------- MIDI playback (shows a recording as falling notes and plays it) ----------
+type Span = { note: number; vel: number; on: number; off: number; offPedal: number }; // offPedal: end including the pedal sustain
+let showPedalLength = false; // the "Pedal" button: draw lengths including the pedal (sound is the same)
 interface PlayerState {
   take: { id: string; length: number; bpm: number | null; clicks: number[]; events: RecEvent[] };
   spans: Span[];
   pedals: { on: number; off: number }[];
-  pos: number; // 録音の中の時刻（ms）
+  pos: number; // time within the recording (ms)
   playing: boolean;
   speed: number;
-  evIdx: number; // 次に処理するイベント
+  evIdx: number; // next event to process
   pedal: boolean;
   sustained: Set<number>;
   sounding: Set<number>;
@@ -758,7 +830,7 @@ interface PlayerState {
 let pl: PlayerState | null = null;
 let playerOn = false;
 let lastFrame = 0;
-const FALL_MS = 3000; // 画面の上端から鍵盤まで、録音の中で何 ms 分を見せるか
+const FALL_MS = 3000; // how many ms of the recording fit between the top of the view and the keyboard
 const SEEK_MS = 2000;
 
 function buildSpans(events: RecEvent[], length: number) {
@@ -787,7 +859,7 @@ function buildSpans(events: RecEvent[], length: number) {
     }
   }
   if (pedalOn !== null) pedals.push({ on: pedalOn, off: length });
-  // 離したときにペダルを踏んでいれば、ペダルを離すか同じ音をまた弾くまで鳴っている
+  // If the pedal is down at release, the note sounds until the pedal lifts or the same note is played again
   const nextOn = new Map<Span, number>();
   const last = new Map<number, Span>();
   for (const sp of spans) {
@@ -806,6 +878,8 @@ const fmtTime = (ms: number) => {
   const s = Math.max(0, ms) / 1000;
   return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
 };
+const fmtSec = (ms: number) => L(`${(ms / 1000).toFixed(1)}s`, `${(ms / 1000).toFixed(1)}秒`);
+const fmtNoteCount = (n: number) => L(`${n} ${n === 1 ? "note" : "notes"}`, `音 ${n}`);
 const fmtRecId = (id: string) => `${id.slice(4, 6)}/${id.slice(6, 8)} ${id.slice(9, 11)}:${id.slice(11, 13)}:${id.slice(13, 15)}`;
 
 async function loadRecList() {
@@ -817,12 +891,12 @@ async function loadRecList() {
       ? items
           .map(
             (it) =>
-              `<li><button type="button" data-id="${esc(it.id)}"><span class="d">${esc(fmtRecId(it.id))}</span><span class="m">${(it.length / 1000).toFixed(1)}秒</span><span class="m">音 ${it.notes}</span><span class="m">${it.bpm ? `BPM ${it.bpm}` : "メトロノームなし"}</span></button></li>`,
+              `<li><button type="button" data-id="${esc(it.id)}"><span class="d">${esc(fmtRecId(it.id))}</span><span class="m">${fmtSec(it.length)}</span><span class="m">${fmtNoteCount(it.notes)}</span><span class="m">${it.bpm ? `BPM ${it.bpm}` : L("No metronome", "メトロノームなし")}</span></button></li>`,
           )
           .join("")
-      : `<li class="empty">録音はまだない。上の「録音」で録れる</li>`;
+      : `<li class="empty">${esc(L("No recordings yet. Use “Record” at the top.", "録音はまだない。上の「録音」で録れる"))}</li>`;
   } catch {
-    list.innerHTML = `<li class="empty">一覧を読めなかった</li>`;
+    list.innerHTML = `<li class="empty">${esc(L("Couldn't load the list", "一覧を読めなかった"))}</li>`;
   }
 }
 
@@ -849,8 +923,8 @@ async function openTake(id: string) {
   $("pl-roll").hidden = false;
   $("pl-ctl").hidden = false;
   $("pl-pick").hidden = false;
-  $("pl-title").textContent = `${fmtRecId(take.id)}  ${(take.length / 1000).toFixed(1)}秒  音 ${spans.length}${take.bpm ? `  BPM ${take.bpm}` : ""}`;
-  plSeek(Math.max(0, first - 1500)); // 最初の音の少し前から
+  $("pl-title").textContent = `${fmtRecId(take.id)}  ${fmtSec(take.length)}  ${fmtNoteCount(spans.length)}${take.bpm ? `  BPM ${take.bpm}` : ""}`;
+  plSeek(Math.max(0, first - 1500)); // start a little before the first note
   renderPlayerUi();
 }
 
@@ -868,7 +942,7 @@ function setPlayHeld(next: Set<number>) {
   paintKeys();
 }
 
-/** 位置を移す。音は止めて、ペダルの状態とイベントの位置だけ合わせる */
+/** Move the position. Stops sound; only syncs the pedal state and the event index */
 function plSeek(ms: number) {
   if (!pl) return;
   releaseSounding();
@@ -902,7 +976,7 @@ function plPause() {
   renderPlayerUi();
 }
 
-/** 前のフレームから今までのイベントを鳴らす */
+/** Play the events between the previous frame and now */
 function plAdvance(to: number) {
   const p = pl!;
   const ev = p.take.events;
@@ -937,14 +1011,14 @@ function plAdvance(to: number) {
 function renderPlayerUi() {
   if (!pl) return;
   const btn = $("pl-play");
-  btn.textContent = pl.playing ? "一時停止" : "再生";
+  btn.textContent = pl.playing ? L("Pause", "一時停止") : L("Play", "再生");
   btn.classList.toggle("on", pl.playing);
   const seek = $<HTMLInputElement>("pl-seek");
   if (!seekDragging) seek.value = String(Math.round((pl.pos / Math.max(1, pl.take.length)) * 1000));
   $("pl-time").textContent = `${fmtTime(pl.pos)} / ${fmtTime(pl.take.length)}`;
 }
 
-// 鍵盤の位置（キャンバスの座標）。リサイズのたびに測り直す
+// Key positions (canvas coordinates). Measured again on every resize
 let keyGeom: Map<number, { x: number; w: number; black: boolean }> | null = null;
 function measureKeys(canvas: HTMLCanvasElement) {
   const cr = canvas.getBoundingClientRect();
@@ -973,10 +1047,10 @@ function drawRoll() {
   const now = pl.pos;
   const yOf = (t: number) => h - ((t - now) / FALL_MS) * h;
 
-  // オクターブ（C）の線
+  // Octave (C) lines
   g.fillStyle = "#000";
   for (const [m, k] of keyGeom!) if (m % 12 === 0) g.fillRect(Math.round(k.x), 0, 1, h);
-  // メトロノームの拍（点線）
+  // Metronome beats (dotted)
   g.save();
   g.strokeStyle = "#000";
   g.lineWidth = 1;
@@ -990,7 +1064,7 @@ function drawRoll() {
     g.stroke();
   }
   g.restore();
-  // ペダル（左端の帯）
+  // Pedal (strip at the left edge)
   g.fillStyle = "#000";
   for (const p of pl.pedals) {
     if (p.off < now || p.on > now + FALL_MS) continue;
@@ -998,7 +1072,7 @@ function drawRoll() {
     const y2 = Math.min(h, yOf(p.on));
     g.fillRect(0, y1, 6, y2 - y1);
   }
-  // ノート。白鍵の音を先に、黒鍵の音を上に描く
+  // Notes. White-key notes first, black-key notes on top
   const held = new Set<number>();
   g.font = `600 11px "IBM Plex Sans JP", sans-serif`;
   g.textAlign = "center";
@@ -1010,7 +1084,7 @@ function drawRoll() {
       const k = keyGeom!.get(sp.note);
       if (!k || k.black !== pass) continue;
       if (sp.on <= now && now < off) held.add(sp.note);
-      const top = Math.min(Math.max(-2, yOf(off)) + 2, yOf(sp.on) - 2); // 上端に 2px のすき間（同じ音の連打がつながって見えないように）
+      const top = Math.min(Math.max(-2, yOf(off)) + 2, yOf(sp.on) - 2); // 2px gap at the top so repeated notes don't merge
       const bottom = Math.min(h, yOf(sp.on));
       const x = k.x + 1.5;
       const ww = Math.max(2, k.w - 3);
@@ -1023,7 +1097,7 @@ function drawRoll() {
       }
       if (bottom - top >= 18 && ww >= 12 && bottom > 14) {
         g.fillStyle = "#fff";
-        g.fillText(solfegeOf(nameOf(simplestSpelling(mod(sp.note, 12), true))), x + ww / 2, bottom - 3);
+        g.fillText(noteLabel(nameOf(simplestSpelling(mod(sp.note, 12), true))), x + ww / 2, bottom - 3);
       }
     }
   }
@@ -1084,12 +1158,12 @@ function initPlayer() {
     if (pl) pl.speed = Number($<HTMLSelectElement>("pl-speed").value) || 1;
   });
   window.addEventListener("resize", () => (keyGeom = null));
-  // スライドが終わったら鍵盤の位置を測り直す
+  // Re-measure the keys when the slide finishes
   $("track").addEventListener("transitionend", () => (keyGeom = null));
   $("keyboard").parentElement!.addEventListener("transitionend", () => (keyGeom = null));
 }
 
-// ---------- マウス / タッチで鍵盤を押す ----------
+// ---------- Pressing keys with mouse / touch ----------
 function initPointer() {
   const down = new Map<number, number>();
   keyboard.addEventListener("pointerdown", (e) => {
@@ -1115,8 +1189,10 @@ function initPointer() {
   window.addEventListener("pointercancel", up);
 }
 
-// ---------- 起動 ----------
+// ---------- Startup ----------
 function init() {
+  applyStaticLang();
+  initLangTabs();
   buildKeyboard();
   initPointer();
   initProgControls();
@@ -1128,7 +1204,7 @@ function init() {
     renderProgBoxes();
   };
   window.addEventListener("resize", refit);
-  // Webフォントが読み込まれると文字幅が変わるので測り直す
+  // Web fonts change text widths when they load, so measure again
   void document.fonts?.ready.then(refit);
   renderClaude();
   renderMidi();
@@ -1155,7 +1231,7 @@ function init() {
     void fetch("api/reveal", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => {});
   });
   window.addEventListener("keydown", async (e) => {
-    // MIDI 再生の画面では Space で再生／一時停止、← → で2秒
+    // On the MIDI playback view: Space plays/pauses, ← → move 2s
     if (playerOn && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)) {
       if (e.code === "Space" && pl) {
         e.preventDefault();
@@ -1189,9 +1265,9 @@ function init() {
       playChord(current);
     }
   });
-  // 最初の操作で音声を有効にする
-  // 自動再生が許可されていれば（./chord open の専用ウィンドウ）最初から音が出る。
-  // 許可されていない普通のタブでは、最初のクリックかキー操作で音が出るようになる
+  // Enable audio on the first interaction.
+  // If autoplay is allowed (the dedicated ./chord open window), sound works from the start.
+  // In a normal tab without that permission, the first click or key press enables it
   void unlockAudio();
   window.addEventListener("pointerdown", unlockAudio, { once: true });
   window.addEventListener("keydown", unlockAudio, { once: true });
@@ -1201,7 +1277,7 @@ function init() {
   updateAudioUi();
   connect();
   void initMidi();
-  // テスト用: 生のMIDIバイト列を Web MIDI と同じ処理に流す
+  // For tests: feed raw MIDI bytes through the same path as Web MIDI
   (window as any).__feedMidi = (bytes: number[]) => onMidiMessage({ data: new Uint8Array(bytes) } as MIDIMessageEvent);
   setInterval(() => reportStatus(), 3000);
 }
