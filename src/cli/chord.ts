@@ -35,6 +35,11 @@ const HELP = `使い方:
   ./chord quiz [--level 1|2|3]                     ランダムなコードを答えを伏せて鳴らす（1: 三和音 2: 7th など 3: テンション）
   ./chord reveal                                   クイズの答えを画面に出し、ここにも出す
   ./chord clear                                    表示を消す（進行も止まる）
+  ./chord metro <BPM> / metro off                  メトロノームを鳴らす / 止める（各ブラウザで鳴る）
+  ./chord rec <秒> [--bpm 数]                      MIDI を録音し、終わったら中身（時刻・拍・ずれ・ペダル）を出す
+                                                   --bpm を付けるとメトロノームも鳴らす。鳴っていればクリックも記録する
+  ./chord rec start [秒] [--bpm 数] / rec stop     録音を始める / 止めて中身を出す（秒の既定 30、最大 300）
+  ./chord rec show [ID] [--json]                   保存した録音を読む（既定は最新）。rec list で一覧
   ./chord open                                     ブラウザで開く
   ./chord serve                                    サーバーを前面で起動
   ./chord start                                    サーバーを裏で起動するだけ
@@ -233,6 +238,8 @@ async function main() {
     for (const l of describeStatus(s)) console.log(l);
     console.log(`MIDI入力（ブラウザから見えるもの）: ${s.midiInputs.length ? s.midiInputs.join(", ") : "なし"}`);
     console.log(`MIDI受信イベント数: ${s.midiEvents}`);
+    console.log(`メトロノーム: ${s.metro?.on ? `BPM ${s.metro.bpm}` : "止まっている"}`);
+    if (s.rec) console.log(`録音中: ${s.rec.id}（${s.rec.elapsed}/${s.rec.sec}秒）`);
     console.log(`表示中: ${s.current ? (s.current.quiz ? "?（クイズ中。答えは伏せている）" : `${s.current.title}  ${s.current.notes.join(" ")}`) : "なし"}`);
     if (s.progression) {
       const pg = s.progression;
@@ -271,6 +278,64 @@ async function main() {
     if (!(await alive())) return console.log("サーバー停止中なので何もしない");
     await api("/api/clear", {});
     return console.log("消した");
+  }
+
+  if (cmd === "metro") {
+    const v = argv[1];
+    if (!v) fail("metro には BPM か off を渡す（例: ./chord metro 100）");
+    const started = await ensureServer();
+    let body: Record<string, unknown>;
+    if (/^(off|stop|0)$/i.test(v)) body = { on: false };
+    else {
+      const n = parseFloat(v);
+      if (!(n >= 20 && n <= 300)) fail("BPM は 20〜300");
+      body = { on: true, bpm: n };
+    }
+    const r = await api("/api/metro", body);
+    if (!r.ok) fail(r.error);
+    console.log(r.metro.on ? `OK メトロノーム BPM ${r.metro.bpm}` : "OK メトロノームを止めた");
+    if (started) console.log(`（サーバーを起動した。ログ: ${LOG_FILE}）`);
+    for (const l of describeStatus(r)) console.log(l);
+    return;
+  }
+
+  if (cmd === "rec") {
+    const a = argv.slice(1);
+    const sub = a[0] && /^[a-z]+$/.test(a[0]) ? a.shift()! : "";
+    const bi = a.indexOf("--bpm");
+    const bpm = bi >= 0 ? parseFloat(a.splice(bi, 2)[1] ?? "") : undefined;
+    if (bpm !== undefined && !(bpm >= 20 && bpm <= 300)) fail("--bpm は 20〜300");
+    const asJson = a.includes("--json");
+    const pos = a.filter((x) => !x.startsWith("--"));
+    const printTake = (r: any) => {
+      if (!r.ok) fail(r.error);
+      if (!r.take) return console.log("録音が届かなかった（ブラウザが開いていないか、送る前に閉じた）");
+      console.log(asJson ? JSON.stringify(r.take, null, 2) : r.text);
+      console.log(`\n保存先: recordings/${r.take.id}.json`);
+    };
+    if (sub === "show") {
+      if (!(await alive())) fail("サーバーが止まっている");
+      return printTake(await api(`/api/rec/take${pos[0] ? `?id=${encodeURIComponent(pos[0])}` : ""}`));
+    }
+    if (sub === "list") {
+      if (!(await alive())) fail("サーバーが止まっている");
+      const r = await api("/api/rec/list");
+      if (r.recording) console.log(`録音中: ${r.recording.id}（${r.recording.elapsed}/${r.recording.sec}秒）`);
+      return console.log(r.takes.length ? r.takes.join("\n") : "録音はまだない");
+    }
+    if (sub === "stop") {
+      if (!(await alive())) fail("サーバーが止まっている");
+      return printTake(await api("/api/rec/stop", {}));
+    }
+    if (sub !== "" && sub !== "start") fail("rec の後ろは 秒数 / start / stop / show / list");
+    const sec = pos[0] === undefined ? (sub === "start" ? 30 : NaN) : parseFloat(pos[0]);
+    if (!(sec >= 1 && sec <= 300)) fail("秒数は 1〜300（例: ./chord rec 10）");
+    await ensureServer();
+    const r = await api("/api/rec/start", { sec, bpm });
+    if (!r.ok) fail(r.error);
+    if (sub === "start") return console.log(`OK 録音開始 ${r.id}（${sec}秒で止まる。途中で止めるなら ./chord rec stop）${r.bpm ? `  メトロノーム BPM ${r.bpm}` : ""}`);
+    console.error(`録音中 ${r.id}（${sec}秒）${r.bpm ? `  メトロノーム BPM ${r.bpm}` : ""}…`);
+    return printTake(await api("/api/rec/wait", {}));
   }
 
   if (cmd === "pause" || cmd === "resume" || cmd === "jump" || cmd === "bpm" || cmd === "len") {

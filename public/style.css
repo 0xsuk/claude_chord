@@ -53,6 +53,12 @@ kbd { font-family: var(--mono); font-size: 12px; margin-left: 6px; }
 .status .bad { color: var(--midi); font-weight: 700; }
 .toggle { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 .toggle input { accent-color: var(--fg); }
+.metro, .recbox { display: inline-flex; gap: 8px; align-items: center; }
+#metro-bpm { width: 64px; font: inherit; font-family: var(--mono); font-size: 14px; border: 1.5px solid var(--fg); padding: 5px 6px; background: var(--bg); color: var(--fg); }
+.metro-dot { width: 12px; height: 12px; border: 1.5px solid var(--fg); display: inline-block; }
+.metro-dot.on { background: var(--claude); border-color: var(--claude); }
+#rec-btn.rec { background: var(--midi); border-color: var(--midi); color: var(--bg); font-weight: 700; }
+#rec-st { font-size: 12px; }
 #audio-btn.need { background: var(--claude); border-color: var(--claude); color: var(--bg); font-weight: 700; }
 
 .panes {
@@ -316,3 +322,50 @@ kbd { font-family: var(--mono); font-size: 12px; margin-left: 6px; }
   .key.is-c::after { content: "ド"; font-size: 8px; }
 }
 #reveal-btn { font-weight: 700; }
+
+/* ---- 画面の切り替え（右端のボタンで MIDI 再生へスライド。ヘッダーと鍵盤は動かない） ---- */
+.stage { flex: 1; display: flex; overflow: hidden; min-height: 0; }
+.track { display: flex; width: 200%; flex: none; transition: transform 0.35s ease; }
+body.player-on .track { transform: translateX(-50%); }
+.view { width: 50%; flex: none; display: flex; min-width: 0; }
+.view-main .panes { flex: 1; min-width: 0; }
+.edge {
+  flex: none;
+  width: 36px;
+  border: 0;
+  padding: 0;
+  font-size: 20px;
+  font-family: var(--mono);
+}
+.edge-r { border-left: 1.5px solid var(--line); }
+.edge-l { border-right: 1.5px solid var(--line); }
+
+.player { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pl-head, .pl-ctl { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; padding: 12px 24px; font-size: 13px; }
+.pl-head { border-bottom: 1.5px solid var(--line); min-height: 58px; }
+.pl-ctl { border-bottom: 1.5px solid var(--line); }
+.pl-label { font-weight: 700; letter-spacing: 0.04em; }
+.pl-title { font-size: 13px; }
+.pl-play { min-width: 92px; font-weight: 700; }
+.pl-play.on { background: var(--fg); color: var(--bg); }
+#pl-seek { flex: 1; min-width: 160px; accent-color: var(--midi); }
+.pl-time { font-size: 13px; white-space: nowrap; }
+.pl-speed select { font: inherit; font-family: var(--mono); border: 1.5px solid var(--fg); background: var(--bg); padding: 4px 6px; }
+.pl-pedal { font-weight: 700; padding: 4px 8px; border: 1.5px solid var(--fg); visibility: hidden; }
+.pl-pedal.on { visibility: visible; background: var(--midi); border-color: var(--midi); color: var(--bg); }
+.pl-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
+.pl-list li { border-bottom: 1.5px solid var(--line); }
+.pl-list button { width: 100%; border: 0; text-align: left; padding: 14px 24px; display: flex; gap: 24px; font-size: 14px; }
+.pl-list .d { font-family: var(--mono); font-weight: 600; min-width: 150px; }
+.pl-list .m { font-family: var(--mono); }
+.pl-list .empty { padding: 24px; }
+.pl-roll { flex: 1; position: relative; min-height: 160px; }
+.pl-roll canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* 再生画面ではノートが鍵盤の上端に落ちるよう、鍵盤の上の余白と線をなくす */
+.kb-wrap { transition: padding-top 0.35s ease; }
+body.player-on .kb-wrap { padding-top: 0; border-top-color: transparent; }
+
+@media (max-width: 800px) {
+  .pl-head, .pl-ctl { padding-left: 16px; padding-right: 16px; }
+  .edge { width: 28px; }
+}

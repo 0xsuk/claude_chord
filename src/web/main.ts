@@ -53,12 +53,13 @@ function buildKeyboard() {
 let claudeNotes = new Map<number, { name: string; label: string }>();
 let quizMode = false; // クイズ中は鍵盤の英語音名（ABC）と度数を出さない。ドレミは出す
 let midiHeld = new Set<number>();
+let playHeld = new Set<number>(); // MIDI 再生で今押さえている音
 
 function paintKeys() {
   for (const [m, el] of keyEls) {
-    const c = claudeNotes.get(m);
+    const c = playerOn ? undefined : claudeNotes.get(m); // MIDI 再生の画面では Claude の色を出さない
     el.classList.toggle("claude", !!c);
-    el.classList.toggle("midi", midiHeld.has(m));
+    el.classList.toggle("midi", midiHeld.has(m) || playHeld.has(m));
     const lbl = el.querySelector(".lbl") as HTMLSpanElement;
     // C の鍵盤のオクターブ表記（C4 など）もクイズ中は隠す
     if (el.dataset.cFull) el.dataset.c = quizMode ? el.dataset.cSol : el.dataset.cFull;
@@ -84,8 +85,8 @@ let samplerLoaded = false;
 
 async function sampleBase(): Promise<string> {
   try {
-    const r = await fetch("/samples/A4.mp3", { method: "HEAD" });
-    if (r.ok) return "/samples/";
+    const r = await fetch("samples/A4.mp3", { method: "HEAD" });
+    if (r.ok) return "samples/";
   } catch {}
   return "https://tonejs.github.io/audio/salamander/";
 }
@@ -199,7 +200,7 @@ function renderClaude() {
 let bpmDragging = false;
 
 function progControl(body: Record<string, unknown>) {
-  return fetch("/api/progression/control", {
+  return fetch("api/progression/control", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -368,12 +369,12 @@ function resetClaude() {
   sampler?.releaseAll();
   current = null;
   renderClaude();
-  fetch("/api/clear", { method: "POST" }).catch(() => {});
+  fetch("api/clear", { method: "POST" }).catch(() => {});
 }
 
 // ---------- サーバー接続 ----------
 function connect() {
-  const es = new EventSource(`/events?id=${clientId}`);
+  const es = new EventSource(`events?id=${clientId}`);
   const st = $("st-server");
   es.onopen = () => {
     st.textContent = "サーバー: 接続";
@@ -398,6 +399,9 @@ function connect() {
     renderProgBoxes();
     renderProgCtl();
   });
+  es.addEventListener("midi", (ev) => onRemoteMidi(JSON.parse((ev as MessageEvent).data)));
+  es.addEventListener("metro", (ev) => onMetro(JSON.parse((ev as MessageEvent).data)));
+  es.addEventListener("rec", (ev) => onRec(JSON.parse((ev as MessageEvent).data)));
   es.addEventListener("clear", () => {
     current = null;
     sampler?.releaseAll();
@@ -412,7 +416,7 @@ function reportStatus(force = false) {
   const body = JSON.stringify({ id: clientId, audioReady: audioReady(), midiInputs: midiInputNames, midiEvents });
   if (!force && body === lastReport) return;
   lastReport = body;
-  fetch("/api/client-status", { method: "POST", headers: { "content-type": "application/json" }, body }).catch(() => {});
+  fetch("api/client-status", { method: "POST", headers: { "content-type": "application/json" }, body }).catch(() => {});
 }
 
 // ---------- MIDI ----------
@@ -422,8 +426,41 @@ let pedal = false;
 let midiSound = false;
 let renderQueued = false;
 
-function heldNotes(): Set<number> {
+// ほかの端末の画面で押さえている音（サーバー経由で届く）。音は鳴らさず、表示と推定だけに使う
+const remoteMidi = new Map<string, { seq: number; notes: number[]; pedal: boolean }>();
+
+function localHeld(): Set<number> {
   return new Set([...pressed, ...sustained]);
+}
+
+function heldNotes(): Set<number> {
+  const s = localHeld();
+  for (const r of remoteMidi.values()) for (const n of r.notes) s.add(n);
+  return s;
+}
+
+function anyPedal(): boolean {
+  return pedal || [...remoteMidi.values()].some((r) => r.pedal);
+}
+
+// 自分の押さえている音が変わったら、ほかの画面に送る
+let lastShared = "";
+let shareSeq = 0;
+function shareLocalMidi() {
+  const notes = [...localHeld()].sort((a, b) => a - b);
+  const key = notes.join(",") + (pedal ? "p" : "");
+  if (key === lastShared) return;
+  lastShared = key;
+  const body = JSON.stringify({ id: clientId, seq: ++shareSeq, notes, pedal });
+  fetch("api/midi", { method: "POST", headers: { "content-type": "application/json" }, body }).catch(() => {});
+}
+
+function onRemoteMidi(d: { from: string; seq: number; notes: number[]; pedal: boolean }) {
+  const prev = remoteMidi.get(d.from);
+  if (prev && d.seq < prev.seq) return; // 追い越して届いた古い状態は捨てる
+  if (d.notes.length || d.pedal) remoteMidi.set(d.from, { seq: d.seq, notes: d.notes, pedal: d.pedal });
+  else remoteMidi.delete(d.from);
+  queueMidiRender();
 }
 
 function queueMidiRender() {
@@ -436,12 +473,13 @@ function queueMidiRender() {
 }
 
 function renderMidi() {
+  shareLocalMidi();
   midiHeld = heldNotes();
   const notes = [...midiHeld].sort((a, b) => a - b);
   const has = notes.length > 0;
   $("midi-empty").hidden = has;
   $("midi-body").hidden = !has;
-  $("midi-pedal").hidden = !pedal;
+  $("midi-pedal").hidden = !anyPedal();
   if (has) {
     const cands = detectChords(notes);
     $("midi-cands").innerHTML = cands
@@ -496,6 +534,7 @@ function onMidiMessage(e: MIDIMessageEvent) {
   const d = e.data;
   if (!d || d.length < 2) return;
   const type = d[0] & 0xf0;
+  if (recCur) recordMidi(type, d, e.timeStamp || performance.now());
   if (type === 0x90 || type === 0x80 || type === 0xb0) midiEvents++;
   if (type === 0x90 && d[2] > 0) noteOn(d[1], d[2]);
   else if (type === 0x80 || (type === 0x90 && d[2] === 0)) noteOff(d[1]);
@@ -537,6 +576,473 @@ async function initMidi() {
   }
 }
 
+// ---------- メトロノーム ----------
+// 鳴らすタイミングは performance.now() の時計で決め、AudioContext の時刻に直して予約する。
+// 同じ時計で MIDI の時刻も取るので、録音にクリックとの関係がそのまま残る。音が出ない状態でも刻みは進める
+let metroOn = false;
+let metroBpm = 80;
+let metroT0 = 0; // 0拍目の時刻（performance.now）
+let metroK = 0; // 次に予約する拍
+let clickSynth: Tone.Synth | null = null;
+const recentClicks: number[] = []; // 予約済みのクリック（録音を始めた瞬間に、もう予約してあった分を拾うため）
+const METRO_AHEAD_MS = 200;
+
+function perfToCtx(perfT: number): number {
+  const raw = Tone.getContext().rawContext as unknown as AudioContext;
+  const ts = typeof raw.getOutputTimestamp === "function" ? raw.getOutputTimestamp() : null;
+  if (ts && ts.contextTime && ts.performanceTime) return ts.contextTime + (perfT - ts.performanceTime) / 1000;
+  return raw.currentTime + (perfT - performance.now()) / 1000;
+}
+
+function scheduleClick(t: number) {
+  recentClicks.push(t);
+  while (recentClicks.length && recentClicks[0] < t - 3000) recentClicks.shift();
+  if (recCur && t >= recCur.t0) recCur.clicks.push(t - recCur.t0);
+  if (Tone.getContext().state === "running") {
+    if (!clickSynth) {
+      clickSynth = new Tone.Synth({ oscillator: { type: "square" }, envelope: { attack: 0.001, decay: 0.03, sustain: 0, release: 0.01 }, volume: -12 }).toDestination();
+    }
+    const at = Math.max(Tone.getContext().currentTime, perfToCtx(t));
+    clickSynth.triggerAttackRelease(1760, 0.03, at);
+  }
+  const dot = $("metro-dot");
+  setTimeout(() => {
+    dot.classList.add("on");
+    setTimeout(() => dot.classList.remove("on"), 90);
+  }, Math.max(0, t - performance.now()));
+}
+
+function metroTick() {
+  if (!metroOn) return;
+  const beatMs = 60000 / metroBpm;
+  const horizon = performance.now() + METRO_AHEAD_MS;
+  while (metroT0 + metroK * beatMs < horizon) scheduleClick(metroT0 + metroK++ * beatMs);
+}
+
+function onMetro(m: { on: boolean; bpm: number }) {
+  const was = metroOn;
+  if (m.on && !was) {
+    metroT0 = performance.now() + 100;
+    metroK = 0;
+  } else if (m.on && was && m.bpm !== metroBpm) {
+    // 予約済みの最後の拍の次から新しいテンポで
+    const last = metroT0 + (metroK - 1) * (60000 / metroBpm);
+    metroT0 = last + 60000 / m.bpm;
+    metroK = 0;
+  }
+  metroOn = m.on;
+  metroBpm = m.bpm;
+  $("metro-btn").classList.toggle("on", metroOn);
+  const inp = $<HTMLInputElement>("metro-bpm");
+  if (document.activeElement !== inp) inp.value = String(metroBpm);
+  metroTick();
+}
+
+function postJson(path: string, body: unknown) {
+  return fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+}
+
+function initMetro() {
+  $("metro-btn").addEventListener("click", () => {
+    void unlockAudio();
+    void postJson("api/metro", { on: !metroOn, bpm: Number($<HTMLInputElement>("metro-bpm").value) || metroBpm }).catch(() => {});
+  });
+  $("metro-bpm").addEventListener("change", () => {
+    const v = Number($<HTMLInputElement>("metro-bpm").value);
+    if (v >= 20 && v <= 300) void postJson("api/metro", { bpm: v }).catch(() => {});
+  });
+  setInterval(metroTick, 25);
+}
+
+// ---------- MIDI の録音 ----------
+// サーバーから開始と終了が届く。録ったものは終了時にまとめて送る（Claude / ChatGPT が読む）
+type RecEvent = { t: number; type: "on"; note: number; vel: number } | { t: number; type: "off"; note: number } | { t: number; type: "pedal"; value: number };
+let recCur: { id: string; t0: number; sec: number; events: RecEvent[]; clicks: number[] } | null = null;
+let recTimer: ReturnType<typeof setInterval> | null = null;
+
+function recordMidi(type: number, d: Uint8Array, at: number) {
+  const r = recCur!;
+  const t = Math.round((at - r.t0) * 10) / 10;
+  if (type === 0x90 && d[2] > 0) r.events.push({ t, type: "on", note: d[1], vel: d[2] });
+  else if (type === 0x80 || (type === 0x90 && d[2] === 0)) r.events.push({ t, type: "off", note: d[1] });
+  else if (type === 0xb0 && d[1] === 64) r.events.push({ t, type: "pedal", value: d[2] });
+}
+
+function renderRec(text?: string) {
+  const btn = $("rec-btn");
+  const st = $("rec-st");
+  btn.classList.toggle("rec", !!recCur);
+  btn.textContent = recCur ? "録音を止める" : "録音";
+  if (recCur) st.textContent = `録音中 ${Math.floor((performance.now() - recCur.t0) / 1000)}/${recCur.sec}秒`;
+  else if (text !== undefined) st.textContent = text;
+}
+
+function onRec(m: { action: string; id: string; sec?: number; notes?: number }) {
+  if (m.action === "start") {
+    const t0 = performance.now();
+    recCur = { id: m.id, t0, sec: m.sec ?? 0, events: [], clicks: recentClicks.filter((t) => t >= t0).map((t) => t - t0) };
+    if (recTimer) clearInterval(recTimer);
+    recTimer = setInterval(() => renderRec(), 500);
+    renderRec();
+  } else if (m.action === "stop") {
+    const r = recCur;
+    if (!r || r.id !== m.id) return;
+    recCur = null;
+    if (recTimer) clearInterval(recTimer);
+    const length = Math.round(performance.now() - r.t0);
+    void postJson("api/rec/upload", {
+      id: clientId,
+      recId: r.id,
+      length,
+      bpm: metroOn ? metroBpm : null,
+      clicks: r.clicks.filter((t) => t <= length),
+      events: r.events,
+      devices: midiInputNames,
+    }).catch(() => {});
+    renderRec("保存中…");
+  } else if (m.action === "saved") {
+    renderRec(m.notes ? `保存した（音 ${m.notes}個）` : "保存した（音なし）");
+    if (playerOn && !pl) void loadRecList();
+  }
+}
+
+function initRec() {
+  $("rec-btn").addEventListener("click", () => {
+    if (recCur) void postJson("api/rec/stop", {}).catch(() => {});
+    else void postJson("api/rec/start", { sec: 300 }).catch(() => {});
+  });
+}
+
+// ---------- MIDI 再生（録音を、上から落ちてくるノートで見せて鳴らす） ----------
+type Span = { note: number; vel: number; on: number; off: number };
+interface PlayerState {
+  take: { id: string; length: number; bpm: number | null; clicks: number[]; events: RecEvent[] };
+  spans: Span[];
+  pedals: { on: number; off: number }[];
+  pos: number; // 録音の中の時刻（ms）
+  playing: boolean;
+  speed: number;
+  evIdx: number; // 次に処理するイベント
+  pedal: boolean;
+  sustained: Set<number>;
+  sounding: Set<number>;
+}
+let pl: PlayerState | null = null;
+let playerOn = false;
+let lastFrame = 0;
+const FALL_MS = 3000; // 画面の上端から鍵盤まで、録音の中で何 ms 分を見せるか
+const SEEK_MS = 2000;
+
+function buildSpans(events: RecEvent[], length: number) {
+  const open = new Map<number, Span>();
+  const spans: Span[] = [];
+  const pedals: { on: number; off: number }[] = [];
+  let pedalOn: number | null = null;
+  for (const e of events) {
+    if (e.type === "on") {
+      const prev = open.get(e.note);
+      if (prev) prev.off = e.t;
+      const sp = { note: e.note, vel: e.vel, on: e.t, off: length };
+      open.set(e.note, sp);
+      spans.push(sp);
+    } else if (e.type === "off") {
+      const sp = open.get(e.note);
+      if (sp) sp.off = e.t;
+      open.delete(e.note);
+    } else {
+      const down = e.value >= 64;
+      if (down && pedalOn === null) pedalOn = e.t;
+      if (!down && pedalOn !== null) {
+        pedals.push({ on: pedalOn, off: e.t });
+        pedalOn = null;
+      }
+    }
+  }
+  if (pedalOn !== null) pedals.push({ on: pedalOn, off: length });
+  return { spans, pedals };
+}
+
+const fmtTime = (ms: number) => {
+  const s = Math.max(0, ms) / 1000;
+  return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+};
+const fmtRecId = (id: string) => `${id.slice(4, 6)}/${id.slice(6, 8)} ${id.slice(9, 11)}:${id.slice(11, 13)}:${id.slice(13, 15)}`;
+
+async function loadRecList() {
+  const list = $("pl-list");
+  try {
+    const r = await (await fetch("api/rec/list")).json();
+    const items: { id: string; length: number; notes: number; bpm: number | null }[] = r.items ?? [];
+    list.innerHTML = items.length
+      ? items
+          .map(
+            (it) =>
+              `<li><button type="button" data-id="${esc(it.id)}"><span class="d">${esc(fmtRecId(it.id))}</span><span class="m">${(it.length / 1000).toFixed(1)}秒</span><span class="m">音 ${it.notes}</span><span class="m">${it.bpm ? `BPM ${it.bpm}` : "メトロノームなし"}</span></button></li>`,
+          )
+          .join("")
+      : `<li class="empty">録音はまだない。上の「録音」で録れる</li>`;
+  } catch {
+    list.innerHTML = `<li class="empty">一覧を読めなかった</li>`;
+  }
+}
+
+function showPlayerList() {
+  plPause();
+  pl = null;
+  setPlayHeld(new Set());
+  $("pl-list").hidden = false;
+  $("pl-roll").hidden = true;
+  $("pl-ctl").hidden = true;
+  $("pl-pick").hidden = true;
+  $("pl-title").textContent = "";
+  void loadRecList();
+}
+
+async function openTake(id: string) {
+  const r = await (await fetch(`api/rec/take?id=${encodeURIComponent(id)}`)).json();
+  if (!r.ok) return;
+  const take = r.take;
+  const { spans, pedals } = buildSpans(take.events, take.length);
+  const first = spans.length ? spans[0].on : 0;
+  pl = { take, spans, pedals, pos: 0, playing: false, speed: Number($<HTMLSelectElement>("pl-speed").value) || 1, evIdx: 0, pedal: false, sustained: new Set(), sounding: new Set() };
+  $("pl-list").hidden = true;
+  $("pl-roll").hidden = false;
+  $("pl-ctl").hidden = false;
+  $("pl-pick").hidden = false;
+  $("pl-title").textContent = `${fmtRecId(take.id)}  ${(take.length / 1000).toFixed(1)}秒  音 ${spans.length}${take.bpm ? `  BPM ${take.bpm}` : ""}`;
+  plSeek(Math.max(0, first - 1500)); // 最初の音の少し前から
+  renderPlayerUi();
+}
+
+function releaseSounding() {
+  if (!pl) return;
+  for (const m of pl.sounding) sampler?.triggerRelease(freq(m), Tone.immediate());
+  pl.sounding.clear();
+  pl.sustained.clear();
+}
+
+function setPlayHeld(next: Set<number>) {
+  const same = next.size === playHeld.size && [...next].every((m) => playHeld.has(m));
+  if (same) return;
+  playHeld = next;
+  paintKeys();
+}
+
+/** 位置を移す。音は止めて、ペダルの状態とイベントの位置だけ合わせる */
+function plSeek(ms: number) {
+  if (!pl) return;
+  releaseSounding();
+  pl.pos = Math.min(pl.take.length, Math.max(0, ms));
+  const ev = pl.take.events;
+  let i = 0;
+  let pedal = false;
+  while (i < ev.length && ev[i].t <= pl.pos) {
+    const e = ev[i];
+    if (e.type === "pedal") pedal = e.value >= 64;
+    i++;
+  }
+  pl.evIdx = i;
+  pl.pedal = pedal;
+  renderPlayerUi();
+}
+
+function plPlay() {
+  if (!pl) return;
+  void unlockAudio();
+  if (pl.pos >= pl.take.length) plSeek(0);
+  pl.playing = true;
+  lastFrame = performance.now();
+  renderPlayerUi();
+}
+
+function plPause() {
+  if (!pl) return;
+  pl.playing = false;
+  releaseSounding();
+  renderPlayerUi();
+}
+
+/** 前のフレームから今までのイベントを鳴らす */
+function plAdvance(to: number) {
+  const p = pl!;
+  const ev = p.take.events;
+  const canSound = !!sampler && audioReady();
+  while (p.evIdx < ev.length && ev[p.evIdx].t <= to) {
+    const e = ev[p.evIdx++];
+    if (e.type === "on") {
+      if (canSound) sampler!.triggerAttack(freq(e.note), Tone.immediate(), Math.max(0.1, e.vel / 127));
+      p.sounding.add(e.note);
+      p.sustained.delete(e.note);
+    } else if (e.type === "off") {
+      if (p.pedal) p.sustained.add(e.note);
+      else {
+        sampler?.triggerRelease(freq(e.note), Tone.immediate());
+        p.sounding.delete(e.note);
+      }
+    } else {
+      const down = e.value >= 64;
+      if (p.pedal && !down) {
+        for (const m of p.sustained) {
+          sampler?.triggerRelease(freq(m), Tone.immediate());
+          p.sounding.delete(m);
+        }
+        p.sustained.clear();
+      }
+      p.pedal = down;
+    }
+  }
+  p.pos = to;
+}
+
+function renderPlayerUi() {
+  if (!pl) return;
+  const btn = $("pl-play");
+  btn.textContent = pl.playing ? "一時停止" : "再生";
+  btn.classList.toggle("on", pl.playing);
+  const seek = $<HTMLInputElement>("pl-seek");
+  if (!seekDragging) seek.value = String(Math.round((pl.pos / Math.max(1, pl.take.length)) * 1000));
+  $("pl-time").textContent = `${fmtTime(pl.pos)} / ${fmtTime(pl.take.length)}`;
+  $("pl-pedal").classList.toggle("on", pl.pedal);
+}
+
+// 鍵盤の位置（キャンバスの座標）。リサイズのたびに測り直す
+let keyGeom: Map<number, { x: number; w: number; black: boolean }> | null = null;
+function measureKeys(canvas: HTMLCanvasElement) {
+  const cr = canvas.getBoundingClientRect();
+  keyGeom = new Map();
+  for (const [m, el] of keyEls) {
+    const r = el.getBoundingClientRect();
+    keyGeom.set(m, { x: r.left - cr.left, w: r.width, black: el.classList.contains("black") });
+  }
+}
+
+function drawRoll() {
+  const canvas = $<HTMLCanvasElement>("pl-canvas");
+  if (!pl || $("pl-roll").hidden) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    keyGeom = null;
+  }
+  if (!keyGeom) measureKeys(canvas);
+  const g = canvas.getContext("2d")!;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const now = pl.pos;
+  const yOf = (t: number) => h - ((t - now) / FALL_MS) * h;
+
+  // オクターブ（C）の線
+  g.fillStyle = "#000";
+  for (const [m, k] of keyGeom!) if (m % 12 === 0) g.fillRect(Math.round(k.x), 0, 1, h);
+  // メトロノームの拍（点線）
+  g.save();
+  g.strokeStyle = "#000";
+  g.lineWidth = 1;
+  g.setLineDash([2, 6]);
+  for (const c of pl.take.clicks) {
+    if (c < now || c > now + FALL_MS) continue;
+    const y = Math.round(yOf(c)) + 0.5;
+    g.beginPath();
+    g.moveTo(0, y);
+    g.lineTo(w, y);
+    g.stroke();
+  }
+  g.restore();
+  // ペダル（左端の帯）
+  g.fillStyle = "#000";
+  for (const p of pl.pedals) {
+    if (p.off < now || p.on > now + FALL_MS) continue;
+    const y1 = Math.max(0, yOf(p.off));
+    const y2 = Math.min(h, yOf(p.on));
+    g.fillRect(0, y1, 6, y2 - y1);
+  }
+  // ノート。白鍵の音を先に、黒鍵の音を上に描く
+  const held = new Set<number>();
+  g.font = `600 11px "IBM Plex Sans JP", sans-serif`;
+  g.textAlign = "center";
+  g.textBaseline = "bottom";
+  for (const pass of [false, true]) {
+    for (const sp of pl.spans) {
+      if (sp.off < now || sp.on > now + FALL_MS) continue;
+      const k = keyGeom!.get(sp.note);
+      if (!k || k.black !== pass) continue;
+      if (sp.on <= now && now < sp.off) held.add(sp.note);
+      const top = Math.max(-2, yOf(sp.off));
+      const bottom = Math.min(h, yOf(sp.on));
+      const x = k.x + 1.5;
+      const ww = Math.max(2, k.w - 3);
+      g.fillStyle = "#ff3d00";
+      g.fillRect(x, top, ww, bottom - top);
+      if (pass && ww >= 10) {
+        g.strokeStyle = "#000";
+        g.lineWidth = 1.5;
+        g.strokeRect(x + 0.75, top + 0.75, ww - 1.5, bottom - top - 1.5);
+      }
+      if (bottom - top >= 18 && ww >= 12 && bottom > 14) {
+        g.fillStyle = "#fff";
+        g.fillText(solfegeOf(nameOf(simplestSpelling(mod(sp.note, 12), true))), x + ww / 2, bottom - 3);
+      }
+    }
+  }
+  setPlayHeld(held);
+}
+
+let seekDragging = false;
+function playerFrame(t: number) {
+  if (playerOn) requestAnimationFrame(playerFrame);
+  if (!pl) return;
+  if (pl.playing) {
+    const to = Math.min(pl.take.length, pl.pos + (t - lastFrame) * pl.speed);
+    plAdvance(to);
+    if (to >= pl.take.length) plPause();
+  }
+  lastFrame = t;
+  drawRoll();
+  renderPlayerUi();
+}
+
+function setPlayerView(on: boolean) {
+  if (on === playerOn) return;
+  playerOn = on;
+  document.body.classList.toggle("player-on", on);
+  paintKeys();
+  if (on) {
+    if (!pl) showPlayerList();
+    lastFrame = performance.now();
+    requestAnimationFrame(playerFrame);
+  } else {
+    plPause();
+    setPlayHeld(new Set());
+  }
+}
+
+function initPlayer() {
+  $("to-player").addEventListener("click", () => setPlayerView(true));
+  $("to-main").addEventListener("click", () => setPlayerView(false));
+  $("pl-pick").addEventListener("click", showPlayerList);
+  $("pl-list").addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest("button[data-id]") as HTMLElement | null;
+    if (b) void openTake(b.dataset.id!);
+  });
+  $("pl-play").addEventListener("click", () => (pl?.playing ? plPause() : plPlay()));
+  $("pl-back").addEventListener("click", () => pl && plSeek(pl.pos - SEEK_MS));
+  $("pl-fwd").addEventListener("click", () => pl && plSeek(pl.pos + SEEK_MS));
+  const seek = $<HTMLInputElement>("pl-seek");
+  seek.addEventListener("pointerdown", () => (seekDragging = true));
+  window.addEventListener("pointerup", () => (seekDragging = false));
+  seek.addEventListener("input", () => pl && plSeek((Number(seek.value) / 1000) * pl.take.length));
+  $("pl-speed").addEventListener("change", () => {
+    if (pl) pl.speed = Number($<HTMLSelectElement>("pl-speed").value) || 1;
+  });
+  window.addEventListener("resize", () => (keyGeom = null));
+  // スライドが終わったら鍵盤の位置を測り直す
+  $("track").addEventListener("transitionend", () => (keyGeom = null));
+  $("keyboard").parentElement!.addEventListener("transitionend", () => (keyGeom = null));
+}
+
 // ---------- マウス / タッチで鍵盤を押す ----------
 function initPointer() {
   const down = new Map<number, number>();
@@ -568,6 +1074,9 @@ function init() {
   buildKeyboard();
   initPointer();
   initProgControls();
+  initMetro();
+  initRec();
+  initPlayer();
   const refit = () => {
     renderedProgKey = "";
     renderProgBoxes();
@@ -597,9 +1106,27 @@ function init() {
   });
   $("reset-btn").addEventListener("click", resetClaude);
   $("reveal-btn").addEventListener("click", () => {
-    void fetch("/api/reveal", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => {});
+    void fetch("api/reveal", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => {});
   });
   window.addEventListener("keydown", async (e) => {
+    // MIDI 再生の画面では Space で再生／一時停止、← → で2秒
+    if (playerOn && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)) {
+      if (e.code === "Space" && pl) {
+        e.preventDefault();
+        if (pl.playing) plPause();
+        else plPlay();
+        return;
+      }
+      if ((e.code === "ArrowLeft" || e.code === "ArrowRight") && pl) {
+        e.preventDefault();
+        plSeek(pl.pos + (e.code === "ArrowLeft" ? -SEEK_MS : SEEK_MS));
+        return;
+      }
+      if (e.code === "Escape") {
+        setPlayerView(false);
+        return;
+      }
+    }
     if (e.code === "Escape" && current) {
       resetClaude();
       return;

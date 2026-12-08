@@ -2,7 +2,7 @@
 # ChatGPT Work（ライブ音声対話）から curl で演奏できるようにする: 演奏の入口（src/remote/gateway.ts）と ngrok のトンネルを起動する。
 #
 #   scripts/remote.sh start   Webアプリ・入口・トンネルを裏で起動して、叩く URL を出す（動いていれば使い回す）
-#   scripts/remote.sh url     叩く URL を出す
+#   scripts/remote.sh url     叩く URL と、別の端末で画面を開く URL を出す
 #   scripts/remote.sh stop    入口とトンネルを止める（Webアプリは止めない）
 #   scripts/remote.sh log     届いたリクエストの記録を出す
 #   scripts/remote.sh prompt  ChatGPT Work に貼るプロンプトを、URL を埋めて出す（README の中のもの）
@@ -44,6 +44,7 @@ cmd_url() {
   u="$(tunnel_url)"
   [ -n "$u" ] || { echo "トンネルの URL がまだない。ログ: $RUN/ngrok.log"; exit 1; }
   echo "REMOTE_PLAY_URL=$u/p/$(cat "$TOKEN_FILE")"
+  echo "画面（別の端末のブラウザで開く）: $u/p/$(cat "$TOKEN_FILE")/ui/"
   echo "例: curl -sG \"\$REMOTE_PLAY_URL/play\" --data-urlencode \"chords=Dm7,G7,CM7\""
 }
 

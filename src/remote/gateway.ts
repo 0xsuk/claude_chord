@@ -11,12 +11,16 @@
 //   GET /p/<token>/pause /resume /toggle /jump?n=3 /bpm?v=120 /len?n=3&beats=1/2   進行の操作
 //   GET /p/<token>/check?chord=Am7   解釈だけ（鳴らさない）
 //   GET /p/<token>/stop    GET /p/<token>/status
+//   GET /p/<token>/metro?bpm=100   メトロノーム（off=1 で止める）
+//   GET /p/<token>/rec?sec=10&bpm=100   MIDI の録音を始める（すぐ返る）  /recstop  止めて中身を返す
+//   GET /p/<token>/take?id=...    録音の中身（既定は最新。録音中なら残り秒数）
+//   GET /p/<token>/ui/      WebUI そのもの（別の端末のブラウザで開く。/p/<token> を開いてもここに飛ぶ）
 //
 // トークンは ~/.config/claude-chord/remote-token（chmod 600）。リポジトリには置かない。
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -224,7 +228,41 @@ async function statusText(): Promise<string> {
     const seq = pg.chords.map((c: string, i: number) => `${i === pg.now ? "[" : ""}${pg.quiz ? "?" : c}(${pg.lengths[i]}拍)${i === pg.now ? "]" : ""}`).join(" → ");
     out.push(`進行: ${seq}、${pg.playing ? "再生中" : "停止中"}、BPM ${Math.round(pg.bpm)}${pg.loop ? "、ループ" : ""}`);
   }
+  if (s.metro?.on) out.push(`メトロノーム: BPM ${s.metro.bpm}`);
+  if (s.rec) out.push(`録音中: ${s.rec.elapsed}/${s.rec.sec}秒`);
   return out.join("\n");
+}
+
+
+// ---------- WebUI（/p/<token>/ui/ を既存サーバーにそのまま中継する） ----------
+// 既存サーバーにあるのは静的ファイルと決まった API だけ（シェル実行などはない）。中継するのもその範囲
+const UI_POST = new Set(["/api/metro", "/api/rec/start", "/api/rec/stop", "/api/rec/upload", "/api/progression/control", "/api/progression", "/api/play", "/api/parse", "/api/reveal", "/api/clear", "/api/client-status", "/api/midi"]);
+
+function proxyUi(req: IncomingMessage, res: ServerResponse, path: string, search: string) {
+  const isGet = req.method === "GET" || req.method === "HEAD";
+  if (!(isGet || (req.method === "POST" && UI_POST.has(path)))) {
+    res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    return res.end("not found\n");
+  }
+  const up = request(
+    APP + path + search,
+    { method: req.method, headers: { "content-type": req.headers["content-type"] ?? "application/octet-stream", accept: req.headers.accept ?? "*/*" } },
+    (r) => {
+      const h: Record<string, string> = { "x-robots-tag": "noindex", "referrer-policy": "no-referrer" };
+      for (const k of ["content-type", "cache-control", "content-length", "connection"]) {
+        const v = r.headers[k];
+        if (typeof v === "string") h[k] = v;
+      }
+      res.writeHead(r.statusCode ?? 502, h);
+      r.pipe(res);
+    },
+  );
+  up.on("error", () => {
+    if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
+    res.end("Webアプリが動いていない\n");
+  });
+  res.on("close", () => up.destroy());
+  req.pipe(up);
 }
 
 // ---------- HTTP ----------
@@ -260,6 +298,16 @@ createServer(async (req, res) => {
   // 中身はトークンで守っているので、robots.txt で隠す必要はない
   if (url.pathname === "/robots.txt")
     return send({ code: 200, text: ["ChatGPT-User", "Claude-User", "OAI-SearchBot", "*"].map((a) => `User-agent: ${a}\nAllow: /`).join("\n\n") });
+  // WebUI。リンクを知っていれば別の端末のブラウザから開ける。回数制限はかけない（音源の読み込みで数十回叩く）
+  const ui = /^\/p\/([^/]+)(\/ui(\/.*)?)?\/?$/.exec(url.pathname);
+  if (ui && ui[1] === TOKEN) {
+    if (ui[3] === undefined) {
+      res.writeHead(302, { location: `/p/${TOKEN}/ui/`, "cache-control": "no-store" });
+      return res.end();
+    }
+    if (ui[3] === "/") await ensureApp().catch(() => {});
+    return proxyUi(req, res, ui[3], url.search);
+  }
   const m = /^\/p\/([^/]+)\/([a-z]+)$/.exec(url.pathname);
   if (!m || m[1] !== TOKEN) return send({ code: 404, text: "not found" });
   if (req.method !== "GET" && req.method !== "POST") return send({ code: 405, text: "GET か POST" });
@@ -289,8 +337,31 @@ createServer(async (req, res) => {
         return send(await control(m[2], q));
       case "status":
         return send({ code: 200, text: await statusText() });
+      case "metro": {
+        const body = truthy(q.get("off")) ? { on: false } : { on: true, bpm: num(q.get("bpm"), 20, 300) };
+        const r = await api("/api/metro", body);
+        if (!r.ok) return send(err(r.error));
+        return send({ code: 200, text: lines(r.metro.on ? `メトロノームを鳴らした（BPM ${r.metro.bpm}）` : "メトロノームを止めた", browserNote(r)) });
+      }
+      case "rec": {
+        const sec = num(q.get("sec"), 1, 300) ?? 30;
+        const r = await api("/api/rec/start", { sec, bpm: num(q.get("bpm"), 20, 300) });
+        if (!r.ok) return send(err(r.error));
+        return send({ code: 200, text: `録音を始めた（${sec}秒で止まる${r.bpm ? `、メトロノーム BPM ${r.bpm}` : "、メトロノームなし"}）。終わったら take で中身を読む。途中で止めるなら recstop` });
+      }
+      case "recstop": {
+        const r = await api("/api/rec/stop", {});
+        if (!r.ok) return send(err(r.error));
+        return send({ code: 200, text: r.text ?? "録音が届かなかった（WebUI が開いていない？）" });
+      }
+      case "take": {
+        const s = await api("/api/rec/list");
+        if (s.recording && !q.get("id")) return send({ code: 200, text: `録音中（${s.recording.elapsed}/${s.recording.sec}秒）。終わってからもう一度 take を叩く` });
+        const r = await api(`/api/rec/take${q.get("id") ? `?id=${encodeURIComponent(q.get("id")!)}` : ""}`);
+        return send(r.ok ? { code: 200, text: r.text } : err(r.error));
+      }
     }
-    return send({ code: 404, text: "play / quiz / reveal / check / stop / pause / resume / toggle / jump / bpm / len / status のどれか" });
+    return send({ code: 404, text: "play / quiz / reveal / check / stop / pause / resume / toggle / jump / bpm / len / status / metro / rec / recstop / take のどれか" });
   } catch (e) {
     return send({ code: 400, text: `エラー: ${(e as Error).message}` });
   }
