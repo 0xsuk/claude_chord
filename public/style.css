@@ -55,6 +55,7 @@ kbd { font-family: var(--mono); font-size: 12px; margin-left: 6px; }
 .toggle input { accent-color: var(--fg); }
 .metro, .recbox { display: inline-flex; gap: 8px; align-items: center; }
 #metro-bpm { width: 64px; font: inherit; font-family: var(--mono); font-size: 14px; border: 1.5px solid var(--fg); padding: 5px 6px; background: var(--bg); color: var(--fg); }
+#metro-tap { min-width: 112px; touch-action: manipulation; }
 .metro-dot { width: 12px; height: 12px; border: 1.5px solid var(--fg); display: inline-block; }
 .metro-dot.on { background: var(--claude); border-color: var(--claude); }
 #rec-btn.rec { background: var(--midi); border-color: var(--midi); color: var(--bg); font-weight: 700; }
@@ -351,8 +352,8 @@ body.player-on .track { transform: translateX(-50%); }
 #pl-seek { flex: 1; min-width: 160px; accent-color: var(--midi); }
 .pl-time { font-size: 13px; white-space: nowrap; }
 .pl-speed select { font: inherit; font-family: var(--mono); border: 1.5px solid var(--fg); background: var(--bg); padding: 4px 6px; }
-.pl-pedal { font-weight: 700; padding: 4px 8px; border: 1.5px solid var(--fg); visibility: hidden; }
-.pl-pedal.on { visibility: visible; background: var(--midi); border-color: var(--midi); color: var(--bg); }
+.pl-pedal { font-weight: 700; }
+.pl-pedal.on { background: var(--midi); border-color: var(--midi); color: var(--bg); }
 .pl-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
 .pl-list li { border-bottom: 1.5px solid var(--line); }
 .pl-list button { width: 100%; border: 0; text-align: left; padding: 14px 24px; display: flex; gap: 24px; font-size: 14px; }

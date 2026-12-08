@@ -651,6 +651,33 @@ function initMetro() {
     const v = Number($<HTMLInputElement>("metro-bpm").value);
     if (v >= 20 && v <= 300) void postJson("api/metro", { bpm: v }).catch(() => {});
   });
+  // タップテンポ。2秒以上あいたら数え直す。直近の最大6回の間隔の平均で決める
+  const taps: number[] = [];
+  const tapBtn = $("metro-tap");
+  tapBtn.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    const now = performance.now();
+    if (taps.length && now - taps[taps.length - 1] > 2000) taps.length = 0;
+    taps.push(now);
+    if (taps.length > 6) taps.shift();
+    tapBtn.classList.add("on");
+    setTimeout(() => tapBtn.classList.remove("on"), 90);
+    if (taps.length < 2) {
+      tapBtn.textContent = "タップ…";
+      return;
+    }
+    const bpm = Math.round(60000 / ((taps[taps.length - 1] - taps[0]) / (taps.length - 1)));
+    if (bpm < 20 || bpm > 300) return;
+    tapBtn.textContent = `BPM（${taps.length}回）`;
+    $<HTMLInputElement>("metro-bpm").value = String(bpm);
+    void postJson("api/metro", { bpm }).catch(() => {});
+  });
+  setInterval(() => {
+    if (taps.length && performance.now() - taps[taps.length - 1] > 2000) {
+      taps.length = 0;
+      tapBtn.textContent = "BPM";
+    }
+  }, 500);
   setInterval(metroTick, 25);
 }
 
@@ -714,7 +741,8 @@ function initRec() {
 }
 
 // ---------- MIDI 再生（録音を、上から落ちてくるノートで見せて鳴らす） ----------
-type Span = { note: number; vel: number; on: number; off: number };
+type Span = { note: number; vel: number; on: number; off: number; offPedal: number }; // offPedal: ペダルで伸びた分も含めた終わり
+let showPedalLength = false; // 「ペダル」ボタン。押すとペダルありの長さで表示する（音は同じ）
 interface PlayerState {
   take: { id: string; length: number; bpm: number | null; clicks: number[]; events: RecEvent[] };
   spans: Span[];
@@ -742,7 +770,7 @@ function buildSpans(events: RecEvent[], length: number) {
     if (e.type === "on") {
       const prev = open.get(e.note);
       if (prev) prev.off = e.t;
-      const sp = { note: e.note, vel: e.vel, on: e.t, off: length };
+      const sp = { note: e.note, vel: e.vel, on: e.t, off: length, offPedal: length };
       open.set(e.note, sp);
       spans.push(sp);
     } else if (e.type === "off") {
@@ -759,6 +787,18 @@ function buildSpans(events: RecEvent[], length: number) {
     }
   }
   if (pedalOn !== null) pedals.push({ on: pedalOn, off: length });
+  // 離したときにペダルを踏んでいれば、ペダルを離すか同じ音をまた弾くまで鳴っている
+  const nextOn = new Map<Span, number>();
+  const last = new Map<number, Span>();
+  for (const sp of spans) {
+    const prev = last.get(sp.note);
+    if (prev) nextOn.set(prev, sp.on);
+    last.set(sp.note, sp);
+  }
+  for (const sp of spans) {
+    const p = pedals.find((x) => x.on <= sp.off && sp.off < x.off);
+    sp.offPedal = p ? Math.min(p.off, nextOn.get(sp) ?? Infinity) : sp.off;
+  }
   return { spans, pedals };
 }
 
@@ -902,7 +942,6 @@ function renderPlayerUi() {
   const seek = $<HTMLInputElement>("pl-seek");
   if (!seekDragging) seek.value = String(Math.round((pl.pos / Math.max(1, pl.take.length)) * 1000));
   $("pl-time").textContent = `${fmtTime(pl.pos)} / ${fmtTime(pl.take.length)}`;
-  $("pl-pedal").classList.toggle("on", pl.pedal);
 }
 
 // 鍵盤の位置（キャンバスの座標）。リサイズのたびに測り直す
@@ -966,11 +1005,12 @@ function drawRoll() {
   g.textBaseline = "bottom";
   for (const pass of [false, true]) {
     for (const sp of pl.spans) {
-      if (sp.off < now || sp.on > now + FALL_MS) continue;
+      const off = showPedalLength ? sp.offPedal : sp.off;
+      if (off < now || sp.on > now + FALL_MS) continue;
       const k = keyGeom!.get(sp.note);
       if (!k || k.black !== pass) continue;
-      if (sp.on <= now && now < sp.off) held.add(sp.note);
-      const top = Math.max(-2, yOf(sp.off));
+      if (sp.on <= now && now < off) held.add(sp.note);
+      const top = Math.min(Math.max(-2, yOf(off)) + 2, yOf(sp.on) - 2); // 上端に 2px のすき間（同じ音の連打がつながって見えないように）
       const bottom = Math.min(h, yOf(sp.on));
       const x = k.x + 1.5;
       const ww = Math.max(2, k.w - 3);
@@ -1034,6 +1074,12 @@ function initPlayer() {
   seek.addEventListener("pointerdown", () => (seekDragging = true));
   window.addEventListener("pointerup", () => (seekDragging = false));
   seek.addEventListener("input", () => pl && plSeek((Number(seek.value) / 1000) * pl.take.length));
+  const pedalBtn = $("pl-pedal");
+  pedalBtn.addEventListener("click", () => {
+    showPedalLength = !showPedalLength;
+    pedalBtn.classList.toggle("on", showPedalLength);
+    pedalBtn.setAttribute("aria-pressed", String(showPedalLength));
+  });
   $("pl-speed").addEventListener("change", () => {
     if (pl) pl.speed = Number($<HTMLSelectElement>("pl-speed").value) || 1;
   });
