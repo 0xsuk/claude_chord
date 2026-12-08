@@ -19,7 +19,9 @@ Everything runs on your computer. The AI only sends commands.
 
 ## Get started
 
-You need [Node.js](https://nodejs.org/) 22+ and Google Chrome (or Microsoft Edge). Works on Linux, macOS and Windows.
+**Easiest way:** open [Claude Code](https://claude.com/claude-code), paste `https://github.com/0xsuk/claude_chord`, and say "set this up for me". It does the steps below.
+
+To do it yourself: you need [Node.js](https://nodejs.org/) 22+ and Google Chrome (or Microsoft Edge). Works on Linux, macOS and Windows.
 
 ```sh
 git clone https://github.com/0xsuk/claude_chord

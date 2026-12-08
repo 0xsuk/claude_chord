@@ -19,7 +19,9 @@
 
 ## 始め方
 
-[Node.js](https://nodejs.org/) 22 以上と Google Chrome（か Microsoft Edge）が要る。Linux、macOS、Windows で動く。
+**いちばん簡単なのは**、[Claude Code](https://claude.com/claude-code) を開いて `https://github.com/0xsuk/claude_chord` を貼り、「これセットアップして」と頼むこと。下の手順を Claude がやってくれる。
+
+自分でやる場合は、[Node.js](https://nodejs.org/) 22 以上と Google Chrome（か Microsoft Edge）が要る。Linux、macOS、Windows で動く。
 
 ```sh
 git clone https://github.com/0xsuk/claude_chord
