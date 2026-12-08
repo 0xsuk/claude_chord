@@ -446,11 +446,13 @@ function connect() {
   const es = new EventSource(`events?id=${clientId}`);
   const st = $("st-server");
   es.onopen = () => {
-    st.textContent = L("Server: connected", "サーバー: 接続");
+    // Connected is the normal state: show nothing, to keep the top bar on one line
+    st.hidden = true;
     st.classList.remove("bad");
     reportStatus(true);
   };
   es.onerror = () => {
+    st.hidden = false;
     st.textContent = L("Server: disconnected (reconnecting)", "サーバー: 切断（再接続中）");
     st.classList.add("bad");
   };
@@ -737,7 +739,7 @@ function initMetro() {
     }
     const bpm = Math.round(60000 / ((taps[taps.length - 1] - taps[0]) / (taps.length - 1)));
     if (bpm < 20 || bpm > 300) return;
-    tapBtn.textContent = L(`BPM (${taps.length} taps)`, `BPM（${taps.length}回）`);
+    tapBtn.textContent = L(`BPM ×${taps.length}`, `BPM ×${taps.length}`);
     $<HTMLInputElement>("metro-bpm").value = String(bpm);
     void postJson("api/metro", { bpm }).catch(() => {});
   });

@@ -1,73 +1,74 @@
 # claude_chord
 
-日本語: [README.ja.md](README.ja.md)
+[日本語](README.ja.md)
 
-A piano keyboard on your screen that an AI can play for you. Ask for a chord out loud, and the keys light up and sound.
+**An on-screen piano keyboard that an AI plays for you.** Ask Claude Code (or ChatGPT, by voice) to "play Cmaj7", and the keys light up and you hear it.
 
-Tell ChatGPT on your phone (live voice mode) "play Dm7, G7, Cmaj7 on a loop", and the keyboard on your computer lights up and plays it. You can keep both hands on the piano while you ask. Claude Code can drive it the same way from a terminal.
+![A chord played on the keyboard](docs/progression.png)
 
-It is a small local web app. The AI only sends commands ("play this chord", "start a 10-second recording"). The keyboard drawing, the sound, and the timing all run on your computer.
+## What it does
 
-![One chord played](docs/chord.png)
+- **Plays chords and progressions** you ask for, with voicings, inversions and loops
+- **Names the chord you are playing** on a MIDI keyboard, with probabilities
+- **Quizzes you**: plays a chord with the name hidden, you guess
+- **Metronome** with tap tempo
+- **Records your playing** so the AI can tell you where your timing or pedaling was off
+- **Plays recordings back** as notes falling onto the keyboard
 
-![A progression and MIDI input](docs/progression.png)
+Everything runs on your computer. The AI only sends commands.
 
-- Blue: what the AI played. A progression is shown as a row of boxes, and the current chord turns blue
-- Orange-red: the notes you are holding on your MIDI keyboard, and guesses of which chord that is, with probabilities
+## Get started
 
-## Features
+You need [Node.js](https://nodejs.org/) 22+ and Google Chrome (or Microsoft Edge). Works on Linux, macOS and Windows.
 
-- Play chords: `Cmaj7`, `G7(b9,13)`, `Am7/G`, or exact notes like `F3 A3 C4 E4`. Voicings: close (default), shell, spread, drop 2, drop 3, one hand, inversions, arpeggio
-- Play progressions: each chord has its own length in beats (quarter-beat steps), and box widths follow the length. Loop, pause, jump to a chord, change tempo, drag a box edge to change its length
-- Chord detection from a MIDI keyboard: play something and see the likely chord names with probabilities. Sustain pedal is taken into account. The notes you hold are shared with every open screen, so a keyboard plugged into your computer also shows up on a tablet
-- Quiz: the AI picks a chord (or a progression) and plays it with the name hidden. You answer; it tells you whether you were right, and nothing more unless you ask
-
-![Quiz](docs/quiz.png)
-
-- Metronome: start/stop from the top bar. Tap the "BPM" button in time a few times to set the tempo, or type a number. Or just ask ("metronome at 90")
-- Recording: record what you play on the MIDI keyboard, including pedal changes and, if the metronome is on, the click times. The AI can read the recording. Ask "look at my last take, where was I weakest?" and it looks at timing against the beat, how evenly chords land, and pedal changes. Or ask "record 10 seconds"
-- Playback view: press the → on the right edge of the screen to switch to playback. Pick a recording and the notes fall onto the keyboard and sound as they hit the keys. Play/pause (Space), back/forward 2 seconds (← →), seek, speed 0.5 / 0.75 / 1. "Pedal" shows note lengths including what the pedal sustained (the sound does not change)
-
-![MIDI playback](docs/player.png)
-
-## Quick start
-
-Requirements:
-
-- Node.js 22 or newer
-- Google Chrome or Microsoft Edge (for Web MIDI, and so the page can play sound without a click first)
-- A USB MIDI keyboard (optional; without one you can still have chords played to you)
-- ngrok (only to talk to it from your phone)
-- Linux, macOS or Windows (no WSL needed). See [Platform notes](#platform-notes)
-
-```
+```sh
+git clone https://github.com/0xsuk/claude_chord
+cd claude_chord
 npm install
-./chord samples   # optional: download the piano samples (otherwise they load from the web)
-./chord open      # start the server and open the screen in a dedicated Chrome window
+./chord open
 ```
 
-On Windows, use `chord.cmd` instead of `./chord` (for example `chord.cmd open`). `npm run chord -- open` works everywhere.
+On Windows, type `chord.cmd` instead of `./chord`.
 
-Then ask Claude Code things like "play Cmaj7", "loop Dm7 G7 Cmaj7", or "record 10 seconds". Claude Code runs `./chord` for you. `./chord --help` lists every command, and `CLAUDE.md` has the details and rules Claude Code follows.
+A keyboard opens in its own window. Now open [Claude Code](https://claude.com/claude-code) in this folder and ask:
 
-`./chord open` opens a separate Chrome (or Edge) app window with autoplay allowed, so sound works right away. To use a different browser binary, set `CLAUDE_CHORD_CHROME` to its path. If you open `http://localhost:5175` in a normal tab instead, click the page once to enable sound.
+> play Cmaj7
 
-## Talk to it from your phone (ChatGPT)
+That's it. A MIDI keyboard is optional: plug it in by USB and the screen shows what you play.
 
-ChatGPT's live voice mode can run `curl` in its own container. claude_chord gives it a small HTTP entry point, exposed through ngrok, that only accepts fixed playing commands.
+## Things to ask
 
-1. Install ngrok and log in once: `ngrok config add-authtoken <your token>`. A free account has one fixed domain, so the URL stays the same across restarts
-2. On your computer, run `./chord open`, then `./chord remote start`. It prints the URL to call (`REMOTE_PLAY_URL=...`) and a link to the screen
-3. Run `./chord remote prompt`. It prints the prompt below with your URL filled in on the `BASE=` line
-4. Paste that into ChatGPT, then switch to live voice mode and talk
+| Say | What happens |
+|---|---|
+| play Cmaj7 | lights up and plays the chord |
+| play Dm7 G7 Cmaj7 on a loop | plays a progression, one box per chord |
+| play G7(b9,13) as drop 2 | same chord, different voicing |
+| give me a quiz | plays a chord with the name hidden; answer and it tells you right or wrong |
+| metronome at 90 | starts a click |
+| record 10 seconds | records your MIDI keyboard |
+| look at my recording. Where was I off? | reads the recording: timing against the beat, how evenly chords land, pedal changes |
 
-Other commands: `./chord remote url` (print the URLs again), `./chord remote log [n]` (last n requests), `./chord remote stop` (stop the tunnel; the app keeps running).
+You can also click on the screen: tap the **BPM** button on the beat to set the tempo, press **Record**, or press **→** on the right edge to open the playback view.
 
-Add `/ui/` to the end of the URL to open the same screen in a browser on another device (phone, tablet). Your computer has to stay on. That device plays sound too. The first time, ngrok's free plan shows a warning page; press "Visit Site".
+| Quiz | Playback |
+|---|---|
+| ![Quiz](docs/quiz.png) | ![Playback](docs/player.png) |
 
-The URL contains a secret token. Do not share it or post it anywhere.
+## Talk to it from your phone
 
-The prompt (in Japanese mode, `./chord remote prompt` uses the Japanese version in [README.ja.md](README.ja.md)):
+ChatGPT's voice mode can run `curl`, so it can play the keyboard too. You connect it through [ngrok](https://ngrok.com/) (free).
+
+1. Install ngrok and log in once: `ngrok config add-authtoken <your token>`
+2. Run `./chord remote start`
+3. Run `./chord remote prompt`, and paste what it prints into ChatGPT
+4. Switch ChatGPT to voice mode and ask for chords. They play on your computer
+
+The URL contains a secret token, so don't share it. Adding `/ui/` to it opens the same screen on your phone or tablet.
+
+`./chord remote stop` turns it off.
+
+<details>
+<summary>The prompt (printed by <code>./chord remote prompt</code> with your URL filled in)</summary>
 
 <!-- prompt:start -->
 ````
@@ -168,23 +169,20 @@ Call `curl -s "$BASE/status"` to check the connection. Tell me the result in one
 ````
 <!-- prompt:end -->
 
+</details>
+
 ## Language
 
-English is the default. Japanese is the other option.
+English by default. Switch to Japanese with the **EN / 日本語** tabs next to the title, or `./chord lang ja`. The choice is remembered, and the terminal output follows it.
 
-- In the page: the EN / 日本語 tabs next to the title. The choice is remembered in the browser and also saved to `~/.config/claude-chord/settings.json`, so the CLI output and the replies to ChatGPT follow it
-- From the terminal: `./chord lang ja` or `./chord lang en` (`./chord lang` prints the current one)
-- Per process: the `CLAUDE_CHORD_LANG` environment variable (`en` or `ja`) overrides the saved setting
+## Troubleshooting
 
-In English the keys are labeled with letter names (C D E). In Japanese they use fixed-do solfège (ドレミ).
+- **No sound**: open the screen with `./chord open`. In a normal browser tab, click the page once first
+- **MIDI keyboard not detected**: use Chrome or Edge, allow MIDI when asked, and reload the page after plugging the keyboard in. `./chord status` shows which devices the browser sees
+- **Chrome not found**: set `CLAUDE_CHORD_CHROME` to the browser's path
+- `./chord --help` lists every command
 
-## Platform notes
-
-- Linux, macOS and Windows (without WSL). Entry point: `./chord` on Linux and macOS, `chord.cmd` on Windows, or `npm run chord -- <args>` anywhere
-- Developed and used daily on Linux (Ubuntu). macOS and Windows have not been tried on real hardware yet. CI runs the type check, the tests, and a server start on Ubuntu, macOS and Windows
-- Use Chrome or Edge: `./chord open` looks for them (or Chromium) to get Web MIDI and sound without a click. Other browsers are untested
-- `scripts/midi-check.sh` (checks the USB MIDI device, driver, ALSA ports and permissions) is Linux-only. On macOS and Windows, check with `./chord status`: it shows the MIDI devices the browser sees and a counter of received events
-- If something does not work on your system, issues and pull requests are welcome
+Tested daily on Linux. macOS and Windows pass CI, but haven't been tried on real hardware yet. Issues and pull requests welcome.
 
 ## How it works
 
@@ -194,25 +192,14 @@ Claude Code ── ./chord ──┐
 ChatGPT ── curl ── ngrok ── remote gateway (127.0.0.1:5190) ┘
 ```
 
-- The CLI and the gateway only send requests to the local server. The server parses chord names, picks the voicing, and pushes the result to every open browser over Server-Sent Events. The browser draws the keys and plays the sound with Tone.js
-- Progression timing is kept on the server, so every screen stays in step and the AI only needs one call per performance
-- Chord detection from MIDI runs in the browser and is not sent to the AI. The AI sees MIDI data only when you ask it to record
-- The remote gateway exposes only fixed operations (play, quiz, reveal, check, stop, pause, resume, toggle, jump, bpm, len, status, metro, rec, recstop, take) and the screen itself. There is no shell access and no file access
-- The code is TypeScript, run with tsx. The browser bundle is built with esbuild when the server starts
-
-## Privacy and security
-
-- Every server binds to 127.0.0.1 only. No ports are opened on your network. Outside access exists only while you run `./chord remote start`, and only through ngrok
-- Remote URLs contain a random token stored in `~/.config/claude-chord/remote-token` (permissions 600, created on first start). It is not stored in the repository, and the request log (`.run/remote.jsonl`) masks it
-- The remote gateway allows 60 requests per minute
-- Recordings are saved locally in `recordings/` and are git-ignored. They leave your computer only when you ask an AI to read one
+- Everything listens on 127.0.0.1 only. The remote gateway accepts only fixed playing commands (no shell, no files) and needs the token
+- Recordings stay in `recordings/` on your computer
+- `CLAUDE.md` holds the rules Claude Code follows in this repo
 
 ## Credits
 
-- Piano: Salamander Grand Piano by Alexander Holm, CC BY 3.0, using the MP3 version published with Tone.js (`tonejs.github.io/audio/salamander`)
-- [Tone.js](https://tonejs.github.io/) (MIT)
-- [IBM Plex](https://github.com/IBM/plex) Sans JP and Mono (SIL Open Font License)
+Piano samples: Salamander Grand Piano by Alexander Holm (CC BY 3.0), via [Tone.js](https://tonejs.github.io/). Fonts: IBM Plex.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+[MIT](LICENSE)

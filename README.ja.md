@@ -1,81 +1,76 @@
 # claude_chord
 
-English: [README.md](README.md)
+[English](README.md)
 
-ピアノのコードを、話しかけるだけで鳴らしてくれる画面。
+**AI が弾いてくれる、画面の上のピアノ鍵盤。** Claude Code（か、声で ChatGPT）に「Cmaj7 弾いて」と頼むと、鍵盤に色がついて音が鳴る。
 
-スマホの ChatGPT（Work のライブ音声対話）に「Dm7 G7 CM7 をループで弾いて」と話すと、PC の画面の鍵盤に色がついて音が鳴る。ピアノの前に座ったまま、手を止めずに頼める。Claude Code に頼んでも同じように鳴る。
-
-ローカルで動く小さな Web アプリ。AI は「このコードを鳴らして」「10秒録音して」と命令を送るだけで、鍵盤の表示、音、タイミングは全部 PC 側で動く。
-
-![コードを1つ鳴らしたところ](docs/chord.png)
-
-![進行と MIDI 入力](docs/progression.png)
-
-- 青：頼んで鳴らしたコード。進行は四角で並び、今のコードが青になる
-- 赤橙：MIDI キーボードで押さえている音と、そのコードの候補（確率つき）
+![鍵盤でコードを鳴らしたところ](docs/progression.png)
 
 ## できること
 
-- コードを鳴らす。`Cmaj7`、`G7(b9,13)`、`Am7/G`、`F3 A3 C4 E4` のような音の指定も可。ボイシングは close（既定）、shell、spread、drop2、drop3、片手、転回形、アルペジオ
-- 進行を鳴らす。コードごとに拍数を持つ（1/4拍刻み）。四角の幅は拍数に比例する。ループ、一時停止、コードへのジャンプ、テンポ変更、四角の右端のドラッグで長さ変更
-- MIDI キーボードからのコード推定。押さえた音から、コードの候補を確率つきで出す。ペダルも見る。押さえている音はほかの画面にも流れるので、PC に挿したキーボードの入力をタブレットでも見られる
-- クイズ。AI が選んだコード（か進行）を、名前を伏せて鳴らす。答えると正解か不正解かだけ返ってくる
+- 頼んだ**コードや進行を鳴らす**。ボイシング、転回形、ループも
+- MIDI キーボードで**弾いているコードの名前を出す**（確率つき）
+- **クイズ**。名前を伏せてコードを鳴らすので、当てる
+- **メトロノーム**（タップでテンポを決められる）
+- **演奏を録音**して、AI がタイミングやペダルのまずいところを教えてくれる
+- **録音を再生**。ノートが上から鍵盤に落ちてくる
 
-![クイズ](docs/quiz.png)
+全部 PC の中で動く。AI は命令を送るだけ。
 
-- メトロノーム
-    - 上のバーの「メトロノーム」で鳴らす・止める
-    - 「BPM」ボタンを拍に合わせて何回かタップすると、そのテンポになる。横の欄に数字を直接打ってもいい
-    - 話しかけて頼んでもいい（「メトロノーム 90 で」）
-- 録音
-    - 上のバーの「録音」で、MIDI キーボードの演奏を録る。ペダルの踏み替えも残る。メトロノームを鳴らしていれば、そのクリックの時刻も一緒に残る
-    - 録ったものは Claude や ChatGPT が読める。「さっきの録音見て、一番へたなところ教えて」と頼むと、拍からのずれ、和音の揃い方、ペダルの踏み替えを見て答えてくれる
-    - 話しかけて頼んでもいい（「10秒録音して」）
-- 録音の再生画面
-    - 画面の右端の → を押すと切り替わる。録音を選ぶと、ノートが上から落ちてきて鍵盤に当たるところで音が鳴る
-    - 再生・一時停止（Space）、2秒戻る・進む（← →）、シーク、速さ（0.5 / 0.75 / 1）
-    - 「ペダル」を押すと、ノートの長さをペダルで伸びた分まで含めて表示する（音は変わらない）
+## 始め方
 
-![MIDI 再生](docs/player.png)
+[Node.js](https://nodejs.org/) 22 以上と Google Chrome（か Microsoft Edge）が要る。Linux、macOS、Windows で動く。
 
-## 使い始め
-
-必要なもの
-- Node.js 22 以上
-- Google Chrome か Microsoft Edge（MIDI キーボードを読むのと、最初から音を出すのに使う）
-- MIDI キーボード（USB）。なくても鳴らすだけならできる
-- ngrok。スマホから話しかけて使うときだけ
-- OS は Linux、macOS、Windows（WSL なし）。下の「動く環境」も見る
-
-```
+```sh
+git clone https://github.com/0xsuk/claude_chord
+cd claude_chord
 npm install
-./chord samples   # ピアノの音をローカルに落とす（しなければネットから読む）
-./chord open      # サーバーを起動して、専用の Chrome ウィンドウで画面を開く
+./chord open
 ```
 
-Windows では `./chord` の代わりに `chord.cmd` を使う（`chord.cmd open` など）。`npm run chord -- open` ならどの OS でも動く。
+Windows では `./chord` の代わりに `chord.cmd` と打つ。
 
-あとは Claude Code に「Cmaj7 弾いて」「Dm7 G7 CM7 をループで」「10秒録音して」などと頼む。Claude Code が `./chord` を叩く。コマンドの一覧は `./chord --help`、細かい決まりは `CLAUDE.md` にある。
+鍵盤が専用のウィンドウで開く。このフォルダで [Claude Code](https://claude.com/claude-code) を開いて、こう頼む。
 
-`./chord open` は自動再生を許可した専用の Chrome（か Edge）のウィンドウを開くので、最初から音が出る。ブラウザの場所は `CLAUDE_CHORD_CHROME` で指定できる。普通のタブで `http://localhost:5175` を開いたときは、一度クリックすると音が出る。
+> Cmaj7 弾いて
 
-## 話しかけて鳴らす
+これだけ。MIDI キーボードはなくてもいい。USB で挿すと、弾いた音が画面に出る。
 
-ChatGPT のライブ音声対話は、自分のコンテナで curl を叩ける。PC 側に演奏の操作だけを受ける入口を作り、ngrok で外に出して、そこを叩いてもらう。
+画面を日本語にするには、タイトルの横の **日本語** タブを押す（`./chord lang ja` でも同じ）。
 
-1. ngrok を入れて、一度だけ `ngrok config add-authtoken <トークン>` する。無料アカウントは固定ドメインが1つあるので、起動し直しても URL は変わらない
-2. PC で `./chord open` と `./chord remote start` を実行する。叩く URL（`REMOTE_PLAY_URL=...`）と画面のリンクが出る
-3. `./chord remote prompt` を実行すると、下のプロンプトの `BASE=` に URL を入れたものが出る
-4. それを ChatGPT Work に貼って、ライブ音声対話に切り替えて話しかける
+## 頼めること
 
-ほかに `./chord remote url`（URL をもう一度出す）、`./chord remote log [n]`（最近のリクエスト）、`./chord remote stop`（トンネルを止める。アプリは動いたまま）がある。
+| 言うこと | どうなるか |
+|---|---|
+| Cmaj7 弾いて | 鍵盤に色がついて鳴る |
+| Dm7 G7 Cmaj7 をループで | 進行を鳴らす。コードごとに四角が並ぶ |
+| G7(b9,13) をドロップ2で | 同じコードを別のボイシングで |
+| クイズ出して | 名前を伏せてコードを鳴らす。答えると正解か不正解かだけ返ってくる |
+| メトロノーム 90 で | クリックが鳴る |
+| 10秒録音して | MIDI キーボードの演奏を録る |
+| 録音見て、どこがまずい？ | 拍からのずれ、和音の揃い方、ペダルの踏み替えを見て答える |
 
-同じリンクの末尾に `/ui/` を付けると、別の端末（スマホ、タブレット）のブラウザでもこの画面が開ける。PC は起動したままでいい。開いた端末でも音が鳴る。ngrok の無料版は初回に警告ページが出るので「Visit Site」を押す。
+画面でも操作できる。**BPM** ボタンを拍に合わせてタップするとテンポが決まる。**録音** ボタンで録れる。右端の **→** で再生画面に切り替わる。
 
-URL にはトークンが入るので、人に見せない。
+| クイズ | 再生 |
+|---|---|
+| ![クイズ](docs/quiz.png) | ![再生](docs/player.png) |
 
-言語が日本語のとき、`./chord remote prompt` はこのファイルのプロンプトを使う。
+## スマホから話しかける
+
+ChatGPT の音声モードは `curl` を叩けるので、鍵盤を弾かせることもできる。[ngrok](https://ngrok.com/)（無料）でつなぐ。
+
+1. ngrok を入れて、一度だけログインする: `ngrok config add-authtoken <トークン>`
+2. `./chord remote start` を実行する
+3. `./chord remote prompt` を実行して、出てきた文を ChatGPT に貼る
+4. ChatGPT を音声モードにして頼む。PC で鳴る
+
+URL には秘密のトークンが入っているので、人に見せない。末尾に `/ui/` を付けると、スマホやタブレットでも同じ画面が開く。
+
+止めるときは `./chord remote stop`。
+
+<details>
+<summary>プロンプト（<code>./chord remote prompt</code> が URL を入れて出すもの）</summary>
 
 <!-- prompt:start -->
 ````
@@ -176,23 +171,16 @@ chord・chords・notes のどれか1つを付ける。
 ````
 <!-- prompt:end -->
 
-## 言語
+</details>
 
-既定は英語。日本語に切り替えられる。
+## うまくいかないとき
 
-- 画面：タイトルの横の EN / 日本語 のタブ。ブラウザが覚えるほか、`~/.config/claude-chord/settings.json` にも保存するので、CLI の出力と ChatGPT への返事も同じ言語になる
-- ターミナル：`./chord lang ja` / `./chord lang en`（`./chord lang` で今の言語を出す）
-- 環境変数 `CLAUDE_CHORD_LANG`（`en` か `ja`）は保存した設定より優先する
+- **音が出ない**: `./chord open` で開く。普通のタブで開いたなら、一度クリックする
+- **MIDI キーボードが出てこない**: Chrome か Edge を使い、MIDI の許可を出す。挿したあとはページを再読み込みする。`./chord status` で、ブラウザから見えているデバイスがわかる
+- **Chrome が見つからない**: `CLAUDE_CHORD_CHROME` にブラウザのパスを入れる
+- コマンドの一覧は `./chord --help`
 
-英語のときは鍵盤に英語の音名（C D E）、日本語のときは固定ドのドレミを出す。
-
-## 動く環境
-
-- Linux、macOS、Windows（WSL なし）。入口は Linux と macOS が `./chord`、Windows が `chord.cmd`。`npm run chord -- <引数>` はどこでも動く
-- 普段使っているのは Linux（Ubuntu）。macOS と Windows の実機ではまだ試していない。CI で型チェック、テスト、サーバーの起動を Ubuntu、macOS、Windows で回している
-- ブラウザは Chrome か Edge。`./chord open` はこれら（か Chromium）を探して、Web MIDI と自動再生つきで開く。ほかのブラウザは試していない
-- `scripts/midi-check.sh`（USB MIDI の認識、ドライバ、ALSA のポート、権限を見る）は Linux だけ。macOS と Windows では `./chord status` で、ブラウザから見えている MIDI デバイスと受信イベント数を見る
-- 動かなかったら issue や PR をもらえると助かる
+毎日 Linux で使っている。macOS と Windows は CI は通っているが、実機ではまだ試していない。
 
 ## 仕組み
 
@@ -202,25 +190,14 @@ Claude Code ── ./chord ──┐
 ChatGPT ── curl ── ngrok ── リモートの入口（127.0.0.1:5190）┘
 ```
 
-- CLI と入口は、ローカルサーバーに命令を送るだけ。サーバーがコード名を読んでボイシングを決め、開いている画面全部に SSE で送る。ブラウザが鍵盤を描いて Tone.js で鳴らす
-- 進行のタイミングはサーバーが持つ。画面どうしがずれず、AI は1回の演奏を1回の呼び出しで送れる
-- MIDI からのコード推定はブラウザの中で完結していて、AI には渡らない。AI が MIDI の中身を読むのは、録音を頼まれたときだけ
-- リモートの入口が外に出すのは決まった操作（play、quiz、reveal、check、stop、pause、resume、toggle、jump、bpm、len、status、metro、rec、recstop、take）と画面だけ。シェルやファイルには触れない
-- TypeScript を tsx で動かしている。ブラウザ用のコードはサーバー起動時に esbuild でビルドする
-
-## プライバシーとセキュリティ
-
-- サーバーは全部 127.0.0.1 だけで待ち受ける。ポートは開けない。外から届くのは `./chord remote start` しているあいだの ngrok 経由だけ
-- リモートの URL にはランダムなトークンが入る。`~/.config/claude-chord/remote-token`（chmod 600、初回に自動生成）に置き、リポジトリには入れない。ログ（`.run/remote.jsonl`）ではトークンを伏せている
-- リモートの入口は1分に60回まで
-- 録音は `recordings/` に入る（git には入れない）。PC の外に出るのは、AI に読ませたときだけ
+- どれも 127.0.0.1 でだけ待ち受ける。リモートの入口は決まった演奏の操作しか受けない（シェルもファイルも触れない）。トークンがないと使えない
+- 録音は PC の `recordings/` に残る
+- Claude Code がこのリポジトリで守る決まりは `CLAUDE.md` にある
 
 ## クレジット
 
-- ピアノ音源：Salamander Grand Piano（Alexander Holm、CC BY 3.0）。Tone.js が公開している MP3 版（`tonejs.github.io/audio/salamander`）を使っている
-- [Tone.js](https://tonejs.github.io/)（MIT）
-- [IBM Plex](https://github.com/IBM/plex) Sans JP / Mono（SIL Open Font License）
+ピアノ音源: Salamander Grand Piano（Alexander Holm、CC BY 3.0）、[Tone.js](https://tonejs.github.io/) 配布のもの。フォント: IBM Plex。
 
 ## ライセンス
 
-MIT。[LICENSE](LICENSE) を見る。
+[MIT](LICENSE)

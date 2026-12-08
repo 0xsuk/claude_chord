@@ -44,23 +44,26 @@ kbd { font-family: var(--mono); font-size: 12px; margin-left: 6px; }
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   padding: 12px 24px;
   border-bottom: 1.5px solid var(--line);
 }
-.brand-row { display: flex; align-items: center; gap: 14px; }
-.lang-tabs { display: inline-flex; }
+.brand-row { display: flex; align-items: center; gap: 14px; flex: none; }
+.lang-tabs { display: inline-flex; white-space: nowrap; }
 .lang-tabs button { font-size: 12px; padding: 3px 8px; }
 .lang-tabs button + button { border-left: 0; }
 .lang-tabs button.on { background: var(--fg); color: var(--bg); }
 .brand { font-family: var(--mono); font-weight: 600; font-size: 15px; }
-.status { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.status { display: flex; gap: 12px; align-items: center; flex-wrap: nowrap; font-size: 13px; min-width: 0; white-space: nowrap; }
+.bar button { padding: 5px 10px; font-size: 13px; }
+#st-server, #st-midi { overflow: hidden; text-overflow: ellipsis; }
+#st-midi { max-width: 200px; }
 .status .bad { color: var(--midi); font-weight: 700; }
 .toggle { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 .toggle input { accent-color: var(--fg); }
-.metro, .recbox { display: inline-flex; gap: 8px; align-items: center; }
-#metro-bpm { width: 64px; font: inherit; font-family: var(--mono); font-size: 14px; border: 1.5px solid var(--fg); padding: 5px 6px; background: var(--bg); color: var(--fg); }
-#metro-tap { min-width: 112px; touch-action: manipulation; }
+.metro, .recbox { display: inline-flex; gap: 6px; align-items: center; }
+#metro-bpm { width: 58px; font: inherit; font-family: var(--mono); font-size: 13px; border: 1.5px solid var(--fg); padding: 4px 6px; background: var(--bg); color: var(--fg); }
+#metro-tap { min-width: 84px; touch-action: manipulation; }
 .metro-dot { width: 12px; height: 12px; border: 1.5px solid var(--fg); display: inline-block; }
 .metro-dot.on { background: var(--claude); border-color: var(--claude); }
 #rec-btn.rec { background: var(--midi); border-color: var(--midi); color: var(--bg); font-weight: 700; }
@@ -374,4 +377,9 @@ body.player-on .kb-wrap { padding-top: 0; border-top-color: transparent; }
 @media (max-width: 800px) {
   .pl-head, .pl-ctl { padding-left: 16px; padding-right: 16px; }
   .edge { width: 28px; }
+}
+
+/* Narrow screens: the top bar may wrap */
+@media (max-width: 1050px) {
+  .bar, .status { flex-wrap: wrap; }
 }
