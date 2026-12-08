@@ -28,6 +28,25 @@
 
 ![MIDI 再生](docs/player.png)
 
+## 使い始め
+
+必要なもの
+- Linux（Ubuntu で使っている。Windows はそのままでは動かない）
+- Node.js 22
+- Google Chrome（MIDI キーボードを読むのと、最初から音を出すのに使う）
+- MIDI キーボード（USB）。なくても鳴らすだけならできる
+- ngrok。スマホから話しかけて使うときだけ
+
+```
+npm install
+npm run samples   # ピアノの音をローカルに落とす（しなければネットから読む）
+./chord open      # サーバーを起動して、専用の Chrome ウィンドウで画面を開く
+```
+
+あとは Claude Code に「Cmaj7 弾いて」「Dm7 G7 CM7 をループで」「10秒録音して」などと頼む。Claude Code が `./chord` を叩く。何ができるかと細かい決まりは `CLAUDE.md` にある。
+
+録音は `recordings/` に入る（git には入れない）。
+
 ## 話しかけて鳴らす
 
 PC で `./chord open` と `scripts/remote.sh start`（ngrok が要る）を実行して、出てきた URL を下のプロンプトの `BASE=` に入れ、ChatGPT Work に貼る。あとはライブ音声対話に切り替えて話しかけるだけ。`scripts/remote.sh prompt` を実行すれば、URL を入れたものが出る。
