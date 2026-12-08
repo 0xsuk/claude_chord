@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-**An on-screen piano keyboard that an AI plays for you.** Ask Claude Code (or ChatGPT, by voice) to "play Cmaj7", and the keys light up and you hear it.
+**An on-screen piano keyboard that an AI plays for you.** Ask Claude Code (or, hands-free, ChatGPT's voice conversation) to "play Cmaj7", and the keys light up and you hear it.
 
 ![A chord played on the keyboard](docs/progression.png)
 
@@ -54,16 +54,24 @@ You can also click on the screen: tap the **BPM** button on the beat to set the 
 |---|---|
 | ![Quiz](docs/quiz.png) | ![Playback](docs/player.png) |
 
-## Talk to it from your phone
+## Hands-free: talk to it while you play (ChatGPT)
 
-ChatGPT's voice mode can run `curl`, so it can play the keyboard too. You connect it through [ngrok](https://ngrok.com/) (free).
+When your hands are on the piano, you don't want to press a key every time you ask for something. Claude Code's voice input needs a key press per message, and Claude's real-time voice conversation can't call this app. ChatGPT Work's live voice conversation can: it listens continuously (no Enter), and it can run `curl` to call a URL.
+
+ChatGPT runs in OpenAI's cloud, so it can't reach `localhost` on your computer. That is what [ngrok](https://ngrok.com/) (free) is for: it gives the app a public URL that ChatGPT can call. Only a small entry point is exposed, which accepts fixed playing commands and needs a secret token.
+
+```
+Claude Code ── ./chord ─────────────────────────┐
+                                                ├─> app on your computer ──> keyboard and sound
+ChatGPT (voice) ── curl ── ngrok ── entry point ┘
+```
 
 1. Install ngrok and log in once: `ngrok config add-authtoken <your token>`
 2. Run `./chord remote start`
 3. Run `./chord remote prompt`, and paste what it prints into ChatGPT
-4. Switch ChatGPT to voice mode and ask for chords. They play on your computer
+4. Start a live voice conversation and ask for chords. They play on your computer
 
-The URL contains a secret token, so don't share it. Adding `/ui/` to it opens the same screen on your phone or tablet.
+The URL contains the secret token, so don't share it. The same URL with `/ui/` at the end also opens the screen in a browser on another device (a tablet next to the piano, for example).
 
 `./chord remote stop` turns it off.
 

@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-**AI が弾いてくれる、画面の上のピアノ鍵盤。** Claude Code（か、声で ChatGPT）に「Cmaj7 弾いて」と頼むと、鍵盤に色がついて音が鳴る。
+**AI が弾いてくれる、画面の上のピアノ鍵盤。** Claude Code（か、手を使わずに ChatGPT の音声会話）に「Cmaj7 弾いて」と頼むと、鍵盤に色がついて音が鳴る。
 
 ![鍵盤でコードを鳴らしたところ](docs/progression.png)
 
@@ -56,16 +56,24 @@ Windows では `./chord` の代わりに `chord.cmd` と打つ。
 |---|---|
 | ![クイズ](docs/quiz.png) | ![再生](docs/player.png) |
 
-## スマホから話しかける
+## 弾きながら声で頼む（ChatGPT）
 
-ChatGPT の音声モードは `curl` を叩けるので、鍵盤を弾かせることもできる。[ngrok](https://ngrok.com/)（無料）でつなぐ。
+ピアノに手を置いたまま頼みたいとき、話すたびにキーを押すのは面倒。Claude Code の音声入力は1回ごとにキーを押す必要があり、Claude のリアルタイム音声会話からはこのアプリを呼べない。ChatGPT Work のリアルタイム音声会話なら呼べる。ずっと聞いていてくれて（Enter がいらない）、`curl` で URL を叩ける。
+
+ただ ChatGPT は OpenAI のクラウドで動いているので、PC の `localhost` には届かない。そのために [ngrok](https://ngrok.com/)（無料）を使う。アプリに、ChatGPT から叩ける公開 URL を付ける。外に出すのは、決まった演奏の操作だけを受ける小さな入口で、秘密のトークンがないと使えない。
+
+```
+Claude Code ── ./chord ─────────────────────────┐
+                                                ├─> PC のアプリ ──> 鍵盤と音
+ChatGPT（音声会話）── curl ── ngrok ── 入口 ────┘
+```
 
 1. ngrok を入れて、一度だけログインする: `ngrok config add-authtoken <トークン>`
 2. `./chord remote start` を実行する
 3. `./chord remote prompt` を実行して、出てきた文を ChatGPT に貼る
-4. ChatGPT を音声モードにして頼む。PC で鳴る
+4. リアルタイム音声会話を始めて頼む。PC で鳴る
 
-URL には秘密のトークンが入っているので、人に見せない。末尾に `/ui/` を付けると、スマホやタブレットでも同じ画面が開く。
+URL には秘密のトークンが入っているので、人に見せない。同じ URL の末尾に `/ui/` を付けると、別の端末（ピアノの横のタブレットなど）のブラウザでも画面が開く。
 
 止めるときは `./chord remote stop`。
 
